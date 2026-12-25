@@ -1,0 +1,84 @@
+import os
+import unittest
+from datetime import date, datetime
+from unittest.mock import patch
+
+import twelvedata_data
+from strategy import (ROOT, VN, asset_cfg, at, find_breakout, get_range, load_config,
+                      make_trade, simulate, to_vn)
+
+DAY = date(2026, 3, 2)
+CFG = {"max_sl_distance": 20, "early_close": {}, "rr": 1.5}
+
+
+def bar(hour, o, h, l, c, spread=0.3):
+    return {"t": at(DAY, f"{hour:02d}:00"), "o": o, "h": h, "l": l, "c": c, "spread": spread}
+
+
+class StrategyTest(unittest.TestCase):
+    def test_range_and_first_close_outside(self):
+        bars = [bar(h, 100, 105, 95, 100) for h in range(8, 12)]
+        bars += [bar(12, 100, 108, 100, 104), bar(13, 104, 108, 103, 107)]
+        self.assertEqual(get_range(bars), (105, 95))
+        self.assertEqual(find_breakout(bars, 105, 95, CFG), (bars[-1], "BUY"))
+
+    def test_no_signal_after_22(self):
+        self.assertIsNone(find_breakout([bar(22, 100, 110, 100, 109)], 105, 95, CFG))
+
+    def test_sl_limit_and_tp(self):
+        self.assertEqual(make_trade("BUY", 106, 105, 95, CFG)[0]["tp"], 122.5)
+        self.assertIsNone(make_trade("BUY", 116, 105, 95, CFG)[0])
+        no_limit = {**CFG, "max_sl_distance": None}
+        self.assertEqual(make_trade("BUY", 116, 105, 95, no_limit)[0]["tp"], 147.5)
+
+    def test_asset_cfg_merges_per_asset(self):
+        cfg = load_config()
+        for name in ("GOLDmicro", "BTCUSD", "ETHUSD"):
+            acfg = asset_cfg(cfg, name)
+            self.assertEqual(acfg["symbol"], name)
+            self.assertIsNone(acfg["max_sl_distance"])
+
+    def test_both_in_one_candle_is_sl(self):
+        trade = {"direction": "BUY", "entry": 106, "sl": 95, "tp": 128}
+        self.assertEqual(simulate(trade, [bar(14, 106, 130, 90, 120)])[:2], ("SL", 95))
+
+    def test_sell_stop_uses_ask(self):
+        trade = {"direction": "SELL", "entry": 94, "sl": 105, "tp": 72}
+        self.assertEqual(simulate(trade, [bar(14, 100, 104.8, 99, 100)])[0], "SL")
+
+    def test_server_time(self):
+        for mode in ("EU", "US"):
+            for month, hour in ((1, 15), (7, 14)):  # server 10:00 -> giờ VN
+                epoch = int(datetime.fromisoformat(f"2026-{month:02d}-15T10:00+00:00").timestamp())
+                self.assertEqual(to_vn(epoch, mode).hour, hour)
+
+    def test_config_loads(self):
+        self.assertIn(load_config()["server_time"], ("EU", "US"))
+
+    def test_never_trades(self):
+        for path in ROOT.glob("*.py"):
+            if path.name != "test_strategy.py":
+                source = path.read_text(encoding="utf-8")
+                for banned in ("order_send", "order_check"):
+                    self.assertNotIn(banned, source, path.name)
+
+    def test_twelvedata_bars_and_margin(self):
+        td_cfg = {"api_symbol": "XAU/USD", "lot": 0.1, "contract_size": 1,
+                  "leverage": 66, "min_spread": 0.51}
+        fake_resp = type("Resp", (), {
+            "raise_for_status": lambda self: None,
+            "json": lambda self: {"values": [
+                {"datetime": "2026-03-02 01:00:00", "open": "2900", "high": "2905", "low": "2895", "close": "2902"}
+            ]},
+        })()
+        with patch.dict(os.environ, {"TWELVEDATA_API_KEY": "test_key"}), \
+             patch("twelvedata_data.requests.get", return_value=fake_resp):
+            out = twelvedata_data.bars(td_cfg, twelvedata_data.H1, at(DAY, "08:00"), at(DAY, "12:00"))
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["t"].hour, 8)  # 01:00 UTC == 08:00 VN
+        self.assertEqual(out[0]["spread"], 0.51)
+        self.assertEqual(twelvedata_data.margin(td_cfg, "BUY", 2900), round(2900 * 0.1 / 66, 2))
+
+
+if __name__ == "__main__":
+    unittest.main()

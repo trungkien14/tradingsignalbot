@@ -1,0 +1,46 @@
+{
+  "data_source": "twelvedata",
+  "rr": 1.5,
+  "leverage": 66,
+  "balance": 50,
+  "server_time": "EU",
+  "backtest_years": 3,
+  "poll_seconds": 300,
+  "max_tick_age_seconds": 600,
+  "max_signal_delay_minutes": 10,
+  "news_block_minutes": 60,
+  "news": [],
+  "early_close": {},
+  "assets": {
+    "GOLDmicro": {
+      "strategy": "asian_range",
+      "api_symbol": "XAU/USD",
+      "lot": 0.1,
+      "contract_size": 1,
+      "min_spread": 0.51,
+      "max_sl_distance": null,
+      "trade_weekends": false,
+      "exit_mode": "23:00"
+    },
+    "BTCUSD": {
+      "strategy": "rsi_pullback",
+      "api_symbol": "BTC/USD",
+      "lot": 0.01,
+      "contract_size": 1,
+      "min_spread": 20.0,
+      "max_sl_distance": null,
+      "trade_weekends": true,
+      "exit_mode": "72h"
+    },
+    "ETHUSD": {
+      "strategy": "donchian_trend72",
+      "api_symbol": "ETH/USD",
+      "lot": 0.02,
+      "contract_size": 1,
+      "min_spread": 2.0,
+      "max_sl_distance": null,
+      "trade_weekends": true,
+      "exit_mode": "72h"
+    }
+  }
+}
