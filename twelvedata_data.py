@@ -12,6 +12,15 @@ BASE_URL = "https://api.twelvedata.com"
 H1, M1 = "1h", "1min"
 _TIMEOUT = 15
 _tick_cache = {}
+_daily_calls = {"date": None, "count": 0}
+
+
+def daily_api_calls():
+    today = datetime.now(VN).date().isoformat()
+    if _daily_calls["date"] != today:
+        _daily_calls["date"] = today
+        _daily_calls["count"] = 0
+    return _daily_calls["count"]
 
 
 @dataclass
@@ -30,6 +39,10 @@ def _get(endpoint, params):
     if not key:
         raise RuntimeError("Thiếu TWELVEDATA_API_KEY trong file .env")
     resp = requests.get(f"{BASE_URL}/{endpoint}", params={**params, "apikey": key}, timeout=_TIMEOUT)
+    today = datetime.now(VN).date().isoformat()
+    if _daily_calls["date"] != today:
+        _daily_calls.update(date=today, count=0)
+    _daily_calls["count"] += 1
     resp.raise_for_status()
     data = resp.json()
     if isinstance(data, dict) and data.get("status") == "error":

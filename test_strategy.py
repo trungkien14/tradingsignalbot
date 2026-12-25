@@ -3,9 +3,11 @@ import unittest
 from datetime import date, datetime
 from unittest.mock import patch
 
+import bot
+import news_feed
 import twelvedata_data
 from strategy import (ROOT, VN, asset_cfg, at, find_breakout, get_range, load_config,
-                      make_trade, simulate, to_vn)
+                      make_trade, pre_alert_reason, simulate, to_vn)
 
 DAY = date(2026, 3, 2)
 CFG = {"max_sl_distance": 20, "early_close": {}, "rr": 1.5}
@@ -78,6 +80,26 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(out[0]["t"].hour, 8)  # 01:00 UTC == 08:00 VN
         self.assertEqual(out[0]["spread"], 0.51)
         self.assertEqual(twelvedata_data.margin(td_cfg, "BUY", 2900), round(2900 * 0.1 / 66, 2))
+
+    def test_news_feed_and_pre_alert_and_summary(self):
+        fake_news = type("Resp", (), {
+            "raise_for_status": lambda self: None,
+            "json": lambda self: [
+                {"country": "USD", "impact": "High", "title": "CPI m/m", "date": "2026-12-28T13:30:00-05:00"},
+                {"country": "EUR", "impact": "High", "title": "ECB", "date": "2026-12-28T14:00:00+00:00"},
+            ],
+        })()
+        with patch("news_feed.requests.get", return_value=fake_news):
+            evs = news_feed.fetch_usd_high_impact()
+        self.assertEqual(len(evs), 1)
+        self.assertEqual(evs[0]["title"], "CPI m/m")
+        self.assertIn("BUY", pre_alert_reason([], 104.5, {"strategy": "asian_range"}, rng=(105, 95)))
+        summary = bot.summarize_rows([
+            {"symbol": "GOLDmicro", "result": "TP", "pnl": "3.0"},
+            {"symbol": "GOLDmicro", "result": "SL", "pnl": "-2.0"},
+        ])
+        self.assertIn("GOLDmicro", summary)
+        self.assertIn("+1.00 $", summary)
 
 
 if __name__ == "__main__":

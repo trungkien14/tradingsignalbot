@@ -212,3 +212,40 @@ def check_signal_at(bars, idx, ind, cfg):
         if b["c"] < lo and ema50 < ema200 and b["c"] < ema50:
             return "SELL", 2.5, atr
     return None
+
+
+def pre_alert_reason(bars, price, acfg, rng=None):
+    """Kiểm tra trước khi đóng nến H1 (phút >= 50) xem giá có đang sát điểm vào lệnh không."""
+    strat = acfg.get("strategy", "asian_range")
+    if strat == "asian_range":
+        if not rng:
+            return None
+        hi, lo = rng
+        if price >= hi - 1.5:
+            return f"giá ({price:.2f}) đang sát/vượt đỉnh range {hi:.2f} (BUY)"
+        if price <= lo + 1.5:
+            return f"giá ({price:.2f}) đang sát/thủng đáy range {lo:.2f} (SELL)"
+        return None
+    if len(bars) < 201:
+        return None
+    ind = compute_indicators(bars)
+    idx = len(bars) - 1
+    ema50, ema200, atr = ind["ema50"][idx], ind["ema200"][idx], ind["atr14"][idx]
+    if None in (ema50, ema200, atr) or atr <= 0:
+        return None
+    if strat == "rsi_pullback":
+        rsi = ind["rsi6"][idx]
+        if rsi is None:
+            return None
+        if ema50 > ema200 and rsi <= 25:
+            return f"RSI(6)={rsi:.1f} trong xu hướng tăng, canh nến đóng xác nhận BUY"
+        if ema50 < ema200 and rsi >= 75:
+            return f"RSI(6)={rsi:.1f} trong xu hướng giảm, canh nến đóng xác nhận SELL"
+    elif strat == "donchian_trend72" and len(bars) >= 73:
+        hi = max(x["h"] for x in bars[-72:])
+        lo = min(x["l"] for x in bars[-72:])
+        if ema50 > ema200 and price > ema50 and price >= hi - 0.3 * atr:
+            return f"giá ({price:.2f}) đang sát đỉnh 72h {hi:.2f} (BUY)"
+        if ema50 < ema200 and price < ema50 and price <= lo + 0.3 * atr:
+            return f"giá ({price:.2f}) đang sát đáy 72h {lo:.2f} (SELL)"
+    return None

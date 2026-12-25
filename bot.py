@@ -3,19 +3,24 @@ import csv
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
+from collections import Counter
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import discord
+from discord import app_commands
 from discord.ext import tasks
 from dotenv import load_dotenv
 
+import news_feed
 from strategy import (HOUR, ROOT, VN, asset_cfg, at, check_signal_at, compute_indicators,
                       exit_time, find_breakout, get_range, load_config, make_rr_trade,
-                      make_trade, news_day, news_time, pnl, simulate, trade_exit_time)
+                      make_trade, news_day, news_time, pnl, pre_alert_reason, simulate,
+                      trade_exit_time)
 
 STATE, CSV_FILE = ROOT / "state.json", ROOT / "signals.csv"
 FIELDS = ["date", "time", "symbol", "direction", "entry", "sl", "tp", "lot", "risk", "reward",
@@ -45,26 +50,112 @@ def save_state(state):
     os.replace(tmp, STATE)  # ghi nguyên tử: mất điện không làm hỏng file
 
 
+def read_csv_rows():
+    if not CSV_FILE.exists():
+        return []
+    with CSV_FILE.open("r", newline="", encoding="utf-8-sig") as f:
+        return list(csv.DictReader(f))
+
+
+def summarize_rows(rows):
+    closed = [r for r in rows if r.get("result") in ("TP", "SL", "TIME")]
+    if not closed:
+        return "Chưa có lệnh nào đã kết thúc trong signals.csv."
+    lines = []
+    by_sym = {}
+    for r in closed:
+        by_sym.setdefault(r.get("symbol", "?"), []).append(r)
+    for sym, items in by_sym.items():
+        pnls = [float(x.get("pnl") or 0) for x in items]
+        wins = sum(p > 0 for p in pnls)
+        counts = dict(Counter(x["result"] for x in items))
+        lines.append(f"**{sym}**: {len(items)} lệnh | thắng {wins / len(items) * 100:.1f}% | "
+                     f"{counts} | lãi ròng `{sum(pnls):+.2f} $`")
+    return "\n".join(lines)
+
+
 class Bot(discord.Client):
     def __init__(self, cfg, channel_id, data):
         super().__init__(intents=discord.Intents.default())
         self.cfg, self.channel_id, self.data = cfg, channel_id, data
+        self.tree = app_commands.CommandTree(self)
         self.state = load_state()
         self.infos = {}
         self.problems = {}  # cảnh báo đang hiệu lực theo từng mã, tránh gửi lặp
         self.h1_hour = {}
+        self.h1_cache = {}
+        self.pre_alerted = {}
+        self.auto_news = []
+        self.news_fetched_day = None
         default_poll = 300 if cfg.get("data_source", "mt5") == "twelvedata" else 15
         self.loop_step.change_interval(seconds=cfg.get("poll_seconds", default_poll))
+        self._register_commands()
+
+    def _register_commands(self):
+        @self.tree.command(name="status", description="Xem trạng thái bot, giá hiện tại và số lượt API")
+        async def cmd_status(interaction: discord.Interaction):
+            now = datetime.now(VN)
+            today = now.date().isoformat()
+            lines = [f"📊 **Trạng thái bot ({now:%H:%M %d/%m} VN)**"]
+            for name in self.cfg["assets"]:
+                acfg = asset_cfg(self.cfg, name)
+                st = self.asset_state(name)
+                try:
+                    t = self.data.tick(acfg)
+                    price_txt = f"`{t.bid}`" if t else "`không có`"
+                except Exception:
+                    price_txt = "`lỗi`"
+                if st.get("open"):
+                    o = st["open"]
+                    state_txt = f"đang mở **{o['direction']}** @ {o['entry']} (SL {o['sl']} / TP {o['tp']})"
+                elif st.get("day") == today:
+                    state_txt = "đã xử lý hôm nay"
+                else:
+                    state_txt = "đang canh tín hiệu"
+                lines.append(f"• **{name}** ({price_txt}): {state_txt}")
+            if hasattr(self.data, "daily_api_calls"):
+                lines.append(f"• Twelve Data hôm nay: `{self.data.daily_api_calls()} / 800` lượt")
+            await interaction.response.send_message("\n".join(lines), ephemeral=True)
+
+        @self.tree.command(name="report", description="Tổng kết kết quả lý thuyết từ signals.csv")
+        async def cmd_report(interaction: discord.Interaction):
+            await interaction.response.send_message(
+                "📒 **Tổng kết tín hiệu:**\n" + summarize_rows(read_csv_rows()), ephemeral=True)
+
+        @self.tree.command(name="news", description="Xem lịch tin mạnh USD sắp tới")
+        async def cmd_news(interaction: discord.Interaction):
+            manual = self.cfg.get("news", [])
+            auto = [f"`{e['time']}` {e['title']}" for e in self.auto_news]
+            parts = []
+            if auto:
+                parts.append("**Tin USD tự động tuần này:**\n" + "\n".join(auto[:15]))
+            if manual:
+                parts.append("**Tin thủ công (config.json):**\n" + ", ".join(f"`{x}`" for x in manual))
+            await interaction.response.send_message(
+                "\n\n".join(parts) if parts else "Chưa có tin nào được ghi nhận.", ephemeral=True)
+
+        @self.tree.command(name="export", description="Tải file signals.csv về máy")
+        async def cmd_export(interaction: discord.Interaction):
+            if not CSV_FILE.exists():
+                return await interaction.response.send_message("Chưa có file `signals.csv`.", ephemeral=True)
+            await interaction.response.send_message(
+                "📎 File `signals.csv` của bạn:", file=discord.File(CSV_FILE), ephemeral=True)
 
     def asset_state(self, name):
         return self.state["assets"].setdefault(name, {"day": None, "open": None})
 
+    def effective_cfg(self, acfg):
+        extra = [e["time"] for e in self.auto_news]
+        return {**acfg, "news": list(dict.fromkeys(acfg.get("news", []) + extra))}
+
     async def setup_hook(self):
+        await self.tree.sync()
         self.loop_step.start()
 
-    async def say(self, text):
+    async def say(self, text, file_path=None):
         channel = self.get_channel(self.channel_id) or await self.fetch_channel(self.channel_id)
-        await channel.send(text)
+        kw = {"file": discord.File(file_path)} if file_path and file_path.exists() else {}
+        await channel.send(text, **kw)
         log.info(text)
 
     @tasks.loop(seconds=300)
@@ -74,12 +165,49 @@ class Bot(discord.Client):
         except Exception:
             log.exception("Lỗi trong vòng lặp, thử lại ở chu kỳ sau")
 
+    async def recover_today_state(self):
+        """Nếu Render vừa restart mất state.json, đọc lại lịch sử kênh hôm nay để tránh gửi trùng."""
+        today = datetime.now(VN).date()
+        if any(self.asset_state(n).get("day") == today.isoformat() for n in self.cfg["assets"]):
+            return
+        try:
+            channel = self.get_channel(self.channel_id) or await self.fetch_channel(self.channel_id)
+            async for msg in channel.history(limit=40):
+                if msg.author.id != self.user.id:
+                    continue
+                if msg.created_at.astimezone(VN).date() != today:
+                    break
+                for name in self.cfg["assets"]:
+                    if re.search(rf"\b{re.escape(name)}\b", msg.content) and (
+                        "🔔" in msg.content or "⏭️" in msg.content
+                    ):
+                        self.asset_state(name)["day"] = today.isoformat()
+            save_state(self.state)
+        except discord.Forbidden:
+            log.warning("Bot chưa có quyền Read Message History để khôi phục trạng thái sau restart.")
+        except Exception:
+            log.exception("Không khôi phục được trạng thái từ lịch sử Discord")
+
+    def refresh_news(self, now):
+        today = now.date().isoformat()
+        if self.news_fetched_day == today:
+            return
+        try:
+            self.auto_news = news_feed.fetch_usd_high_impact()
+            self.news_fetched_day = today
+            log.info("Đã tải %d tin USD mạnh tuần này", len(self.auto_news))
+        except Exception:
+            log.warning("Không tải được lịch tin tự động, dùng tạm config.json", exc_info=True)
+            self.news_fetched_day = today
+
     @loop_step.before_loop
     async def wait_login(self):
         await self.wait_until_ready()
+        await self.recover_today_state()
+        self.refresh_news(datetime.now(VN))
         names = ", ".join(self.cfg["assets"])
-        note = "" if self.cfg["news"] else " CHƯA có ngày tin nào trong config.json."
-        await self.say(f"🤖 Bot tín hiệu đã chạy ({names}; không tự đặt lệnh)." + note)
+        news_note = f" Đã tải {len(self.auto_news)} tin USD tuần này." if self.auto_news else ""
+        await self.say(f"🤖 Bot tín hiệu đã chạy ({names}; không tự đặt lệnh).{news_note} Dùng `/status`, `/report`, `/news`, `/export`.")
 
     async def alert(self, key, problem):
         if problem != self.problems.get(key):
@@ -104,7 +232,21 @@ class Bot(discord.Client):
             log.exception("Không ghi được signals.csv (đang mở bằng Excel?): %s", row)
             return False
 
+    async def maybe_weekly_report(self, now):
+        week_key = f"{now:%G-W%V}"
+        if now.weekday() != 6 or now.hour < 21 or self.state.get("last_weekly_report") == week_key:
+            return
+        rows = read_csv_rows()
+        cutoff = (now.date() - timedelta(days=7)).isoformat()
+        recent = [r for r in rows if r.get("date", "") >= cutoff]
+        summary = summarize_rows(recent)
+        await self.say(f"📆 **Tổng kết tuần ({week_key}):**\n{summary}", file_path=CSV_FILE)
+        self.state["last_weekly_report"] = week_key
+        save_state(self.state)
+
     async def step(self, now):
+        self.refresh_news(now)
+        await self.maybe_weekly_report(now)
         if not self.data.connected():
             msg = ("Mất kết nối Twelve Data API (kiểm tra TWELVEDATA_API_KEY)."
                    if self.cfg.get("data_source", "mt5") == "twelvedata"
@@ -112,7 +254,22 @@ class Bot(discord.Client):
             return await self.alert("SYSTEM", msg)
         await self.alert("SYSTEM", None)
         for name in self.cfg["assets"]:
-            await self.step_asset(name, asset_cfg(self.cfg, name), now)
+            await self.step_asset(name, self.effective_cfg(asset_cfg(self.cfg, name)), now)
+
+    async def maybe_pre_alert(self, name, acfg, now, rng=None):
+        if now.minute < 50:
+            return
+        key = (now.date().isoformat(), now.hour)
+        if self.pre_alerted.get(name) == key:
+            return
+        bars = self.h1_cache.get(name)
+        t = self.data.tick(acfg)
+        if not bars or t is None:
+            return
+        reason = pre_alert_reason(bars, t.bid, acfg, rng=rng)
+        if reason:
+            self.pre_alerted[name] = key
+            await self.say(f"👀 [{name}] Chuẩn bị đóng nến H1 ({now.hour + 1:02d}:00): {reason}.")
 
     async def step_asset(self, name, acfg, now):
         st = self.asset_state(name)
@@ -152,6 +309,8 @@ class Bot(discord.Client):
         if news_day(day, acfg):
             return await self.skip(name, day, "ngày có tin trong danh sách")
         if self.h1_hour.get(name) == now.hour and now.minute >= 10:
+            rng = get_range(self.h1_cache.get(name, [])) if strat == "asian_range" else None
+            await self.maybe_pre_alert(name, acfg, now, rng=rng)
             return
 
         if strat == "asian_range":
@@ -159,6 +318,7 @@ class Bot(discord.Client):
                 return
             h1 = self.data.closed_h1(acfg, at(day, "08:00"), now)
             self.h1_hour[name] = now.hour
+            self.h1_cache[name] = h1
             rng = get_range(h1)
             found = find_breakout(h1, *rng, acfg) if rng else None
             if not found:
@@ -166,6 +326,8 @@ class Bot(discord.Client):
                 if now >= last + timedelta(minutes=2):
                     reason = "không có nến H1 đóng ngoài range" if rng else "thiếu nến 08:00-12:00"
                     await self.skip(name, day, reason)
+                else:
+                    await self.maybe_pre_alert(name, acfg, now, rng=rng)
                 return
             bar, direction = found
             closed_at = bar["t"] + HOUR
@@ -180,14 +342,17 @@ class Bot(discord.Client):
         else:
             h1 = self.data.closed_h1(acfg, now - timedelta(days=14), now)
             self.h1_hour[name] = now.hour
+            self.h1_cache[name] = h1
             if len(h1) < 205:
                 return
             bar = h1[-1]
             closed_at = bar["t"] + HOUR
             if now - closed_at > timedelta(minutes=acfg["max_signal_delay_minutes"]):
+                await self.maybe_pre_alert(name, acfg, now)
                 return
             sig = check_signal_at(h1, len(h1) - 1, compute_indicators(h1), acfg)
             if not sig:
+                await self.maybe_pre_alert(name, acfg, now)
                 return
             if news_time(closed_at, acfg):
                 return await self.skip(name, day, "tín hiệu trùng khung giờ tin")
@@ -198,6 +363,7 @@ class Bot(discord.Client):
             entry = tick.ask if direction == "BUY" else tick.bid
             sl_price = entry - sl_mult * atr_val if direction == "BUY" else entry + sl_mult * atr_val
             new, reason = make_rr_trade(direction, entry, sl_price, acfg)
+
         if reason:
             return await self.skip(name, day, reason)
         ounces = acfg["lot"] * self.infos[name]["contract_size"]
