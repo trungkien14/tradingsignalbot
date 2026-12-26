@@ -139,7 +139,8 @@ def tick(cfg, force=False):
         return cached[0]
     data = _get("quote", {"symbol": symbol})
     price_str = data.get("close") or data.get("price")
-    ts = data.get("timestamp")
+    # "timestamp" là giờ mở nến ngày; "last_quote_at" mới là giờ của giá mới nhất
+    ts = data.get("last_quote_at") or data.get("timestamp")
     if price_str is None or ts is None:
         return None
     bid = float(price_str)

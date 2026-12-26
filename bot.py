@@ -102,7 +102,10 @@ class Bot(discord.Client):
                 st = self.asset_state(name)
                 try:
                     t = self.data.tick(acfg)
+                    age = self.data.tick_age(acfg)
                     price_txt = f"`{t.bid}`" if t else "`không có`"
+                    if t and age is not None:
+                        price_txt += f", giá {max(0, age) / 60:.0f} phút trước"
                 except Exception:
                     price_txt = "`lỗi`"
                 if st.get("open"):
@@ -115,7 +118,7 @@ class Bot(discord.Client):
                 lines.append(f"• **{name}** ({price_txt}): {state_txt}")
             if hasattr(self.data, "daily_api_calls"):
                 lines.append(f"• Twelve Data hôm nay: `{self.data.daily_api_calls()} / 800` lượt")
-            await interaction.response.send_message("\n".join(lines), ephemeral=True)
+            await interaction.response.send_message("\n".join(lines))
 
         @self.tree.command(name="report", description="Tổng kết kết quả lý thuyết từ signals.csv")
         async def cmd_report(interaction: discord.Interaction):
