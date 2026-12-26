@@ -10,8 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import bot
 import news_feed
 import twelvedata_data
-from strategy import (ROOT, VN, asset_cfg, at, find_breakout, get_range, load_config,
-                      make_trade, pre_alert_reason, simulate, to_vn)
+from strategy import (ROOT, VN, adx_series, asset_cfg, at, check_signal_at,
+                      compute_indicators, find_breakout, get_range, load_config,
+                      make_trade, pre_alert_reason, simulate, to_vn, trend_ok)
 
 DAY = date(2026, 3, 2)
 CFG = {"max_sl_distance": 20, "early_close": {}, "rr": 1.5}
@@ -193,6 +194,34 @@ class StrategyTest(unittest.TestCase):
             asyncio.run(bot.Bot.restore(fake))
         self.assertFalse(fake.backup_ready)
         fake.say.assert_awaited_once()
+
+    def test_adx_and_trend_filter_and_donchian_config(self):
+        # Xu hướng tăng đều -> ADX cao, EMA50 > EMA200
+        bars = [{"t": at(DAY, "00:00") + timedelta(hours=i),
+                 "o": 100 + i, "h": 102 + i, "l": 99 + i, "c": 101 + i, "spread": 0.5}
+                for i in range(219)]
+        bars.append({"t": at(DAY, "00:00") + timedelta(hours=219),
+                     "o": 319, "h": 325, "l": 318, "c": 324, "spread": 0.5})
+        ind = compute_indicators(bars)
+        self.assertIsNotNone(ind["adx14"][-1])
+        self.assertGreater(ind["adx14"][-1], 25)
+        self.assertTrue(trend_ok("BUY", bars, len(bars) - 1, ind, "ema50_200"))
+        self.assertFalse(trend_ok("SELL", bars, len(bars) - 1, ind, "ema50_200"))
+
+        cfg_ok = {"strategy": "donchian_trend72", "donchian_lookback": 120, "min_adx": 25}
+        self.assertEqual(check_signal_at(bars, len(bars) - 1, ind, cfg_ok)[0], "BUY")
+        cfg_strict_adx = {"strategy": "donchian_trend72", "donchian_lookback": 120, "min_adx": 101}
+        self.assertIsNone(check_signal_at(bars, len(bars) - 1, ind, cfg_strict_adx))
+
+    def test_disabled_asset_skipped_in_bot_step(self):
+        fake = MagicMock()
+        fake.cfg = {"assets": {"A": {"enabled": False}, "B": {"enabled": True}}}
+        fake.maybe_weekly_report, fake.alert, fake.backup, fake.refresh_news = AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock()
+        fake.effective_cfg = lambda c: c
+        fake.step_asset = AsyncMock()
+        asyncio.run(bot.Bot.step(fake, datetime.now(VN)))
+        self.assertEqual(fake.step_asset.await_count, 1)
+        self.assertEqual(fake.step_asset.await_args.args[0], "B")
 
 
 if __name__ == "__main__":

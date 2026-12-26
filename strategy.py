@@ -167,6 +167,42 @@ def rsi_series(values, period=6):
     return out
 
 
+def adx_series(bars, period=14):
+    """Chỉ số sức mạnh xu hướng ADX (Wilder)."""
+    n = len(bars)
+    out = [None] * n
+    if n < period * 2 + 1:
+        return out
+    trs, pdms, mdms = [0.0], [0.0], [0.0]
+    for i in range(1, n):
+        h, l = bars[i]["h"], bars[i]["l"]
+        ph, pl, pc = bars[i - 1]["h"], bars[i - 1]["l"], bars[i - 1]["c"]
+        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+        up, dn = h - ph, pl - l
+        pdms.append(up if up > dn and up > 0 else 0.0)
+        mdms.append(dn if dn > up and dn > 0 else 0.0)
+    atr = sum(trs[1:period + 1])
+    pdm = sum(pdms[1:period + 1])
+    mdm = sum(mdms[1:period + 1])
+    dxs = []
+    for i in range(period, n):
+        if i > period:
+            atr = atr - atr / period + trs[i]
+            pdm = pdm - pdm / period + pdms[i]
+            mdm = mdm - mdm / period + mdms[i]
+        pdi = 100.0 * pdm / atr if atr > 0 else 0.0
+        mdi = 100.0 * mdm / atr if atr > 0 else 0.0
+        dx = 100.0 * abs(pdi - mdi) / (pdi + mdi) if (pdi + mdi) > 0 else 0.0
+        dxs.append((i, dx))
+    if len(dxs) >= period:
+        adx = sum(x[1] for x in dxs[:period]) / period
+        out[dxs[period - 1][0]] = adx
+        for i, dx in dxs[period:]:
+            adx = (adx * (period - 1) + dx) / period
+            out[i] = adx
+    return out
+
+
 def compute_indicators(bars):
     closes = [b["c"] for b in bars]
     return {
@@ -174,7 +210,25 @@ def compute_indicators(bars):
         "ema200": ema_series(closes, 200),
         "atr14": atr_series(bars, 14),
         "rsi6": rsi_series(closes, 6),
+        "adx14": adx_series(bars, 14),
     }
+
+
+def trend_ok(direction, bars, idx, ind, mode):
+    """Lọc hướng lệnh theo xu hướng chính: 'ema50_200' hoặc 'ema200'."""
+    if not mode:
+        return True
+    e50, e200 = ind["ema50"][idx], ind["ema200"][idx]
+    if mode == "ema50_200":
+        if e50 is None or e200 is None:
+            return False
+        return e50 > e200 if direction == "BUY" else e50 < e200
+    if mode == "ema200":
+        if e200 is None:
+            return False
+        c = bars[idx]["c"]
+        return c > e200 if direction == "BUY" else c < e200
+    return True
 
 
 def trade_exit_time(trade, cfg):
@@ -203,10 +257,16 @@ def check_signal_at(bars, idx, ind, cfg):
         return None
 
     if strat == "donchian_trend72":
-        if idx < 72:
+        lookback = cfg.get("donchian_lookback", 72)
+        if idx < lookback:
             return None
-        hi = max(x["h"] for x in bars[idx - 72:idx])
-        lo = min(x["l"] for x in bars[idx - 72:idx])
+        min_adx = cfg.get("min_adx", 0)
+        if min_adx > 0:
+            adx = ind["adx14"][idx]
+            if adx is None or adx < min_adx:
+                return None
+        hi = max(x["h"] for x in bars[idx - lookback:idx])
+        lo = min(x["l"] for x in bars[idx - lookback:idx])
         if b["c"] > hi and ema50 > ema200 and b["c"] > ema50:
             return "BUY", 2.5, atr
         if b["c"] < lo and ema50 < ema200 and b["c"] < ema50:
@@ -221,9 +281,12 @@ def pre_alert_reason(bars, price, acfg, rng=None):
         if not rng:
             return None
         hi, lo = rng
-        if price >= hi - 1.5:
+        mode = acfg.get("trend_filter")
+        ind = compute_indicators(bars) if mode and len(bars) >= 200 else None
+        idx = len(bars) - 1
+        if price >= hi - 1.5 and (not ind or trend_ok("BUY", bars, idx, ind, mode)):
             return f"giá ({price:.2f}) đang sát/vượt đỉnh range {hi:.2f} (BUY)"
-        if price <= lo + 1.5:
+        if price <= lo + 1.5 and (not ind or trend_ok("SELL", bars, idx, ind, mode)):
             return f"giá ({price:.2f}) đang sát/thủng đáy range {lo:.2f} (SELL)"
         return None
     if len(bars) < 201:
@@ -241,11 +304,17 @@ def pre_alert_reason(bars, price, acfg, rng=None):
             return f"RSI(6)={rsi:.1f} trong xu hướng tăng, canh nến đóng xác nhận BUY"
         if ema50 < ema200 and rsi >= 75:
             return f"RSI(6)={rsi:.1f} trong xu hướng giảm, canh nến đóng xác nhận SELL"
-    elif strat == "donchian_trend72" and len(bars) >= 73:
-        hi = max(x["h"] for x in bars[-72:])
-        lo = min(x["l"] for x in bars[-72:])
+    elif strat == "donchian_trend72":
+        lookback = acfg.get("donchian_lookback", 72)
+        if len(bars) <= lookback:
+            return None
+        min_adx = acfg.get("min_adx", 0)
+        if min_adx > 0 and (ind["adx14"][idx] is None or ind["adx14"][idx] < min_adx):
+            return None
+        hi = max(x["h"] for x in bars[-lookback:])
+        lo = min(x["l"] for x in bars[-lookback:])
         if ema50 > ema200 and price > ema50 and price >= hi - 0.3 * atr:
-            return f"giá ({price:.2f}) đang sát đỉnh 72h {hi:.2f} (BUY)"
+            return f"giá ({price:.2f}) đang sát đỉnh {lookback}h {hi:.2f} (BUY)"
         if ema50 < ema200 and price < ema50 and price <= lo + 0.3 * atr:
-            return f"giá ({price:.2f}) đang sát đáy 72h {lo:.2f} (SELL)"
+            return f"giá ({price:.2f}) đang sát đáy {lookback}h {lo:.2f} (SELL)"
     return None

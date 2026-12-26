@@ -1,9 +1,21 @@
-# Bot tín hiệu vàng (chỉ gửi tín hiệu, không đặt lệnh)
+# Bot tín hiệu vàng, BTC, ETH (chỉ gửi tín hiệu, không đặt lệnh)
+
+## Mã và chiến lược (`assets` trong `config.json`)
+
+| Mã | Chiến lược | SL | Thoát muộn nhất | Cuối tuần |
+|---|---|---|---|---|
+| GOLDmicro | `asian_range`: nến H1 đóng ngoài range 08:00-12:00, lọc xu hướng `EMA50/200` | cạnh đối diện của range | 23:00 cùng ngày | nghỉ |
+| BTCUSD *(đang tắt)* | `rsi_pullback`: RSI(6) hồi lại theo xu hướng EMA50/200 (`enabled: false`) | 3 x ATR(14) | 72 giờ | chạy |
+| ETHUSD | `donchian_trend72`: phá đỉnh/đáy 120 nến H1 theo xu hướng, `ADX(14) >= 25` | 2.5 x ATR(14) | 72 giờ | chạy |
+
+TP = `rr` x khoảng SL (đang là 1.5). Mỗi mã tối đa một tín hiệu mỗi ngày, và không phát mới khi lệnh cũ còn mở.
+
+Nguồn giá chọn bằng `data_source`: `twelvedata` (đang dùng, cần `TWELVEDATA_API_KEY`) hoặc `mt5` (chỉ Windows, chỉ đọc).
 
 ## Cài đặt từng bước (Windows)
 
 1. **Python**: cài Python 3.12 bản 64-bit từ python.org. Ở màn hình đầu, tick "Add python.exe to PATH".
-2. **MT5**: mở terminal XM, đăng nhập. Trong Market Watch, chuột phải > Show All để thấy `GOLDmicro`
+2. **MT5** (bỏ qua nếu `data_source` là `twelvedata`): mở terminal XM, đăng nhập. Trong Market Watch, chuột phải > Show All để thấy `GOLDmicro`
    (nếu XM đặt tên khác, sửa `symbol` trong `config.json`). Để nút **Algo Trading TẮT**.
    Vào Tools > Options > Charts, đặt Max bars in chart = Unlimited rồi khởi động lại MT5.
 3. **Thư viện**: mở PowerShell, chạy lần lượt:
@@ -19,19 +31,26 @@
 5. **Tạo bot Discord**:
    - Vào https://discord.com/developers/applications > New Application.
    - Mục Bot > Reset Token > sao chép token.
-   - Mục OAuth2 > URL Generator: chọn scope `bot`, quyền `View Channels` và `Send Messages`.
+   - Mục OAuth2 > URL Generator: chọn scope `bot` và `applications.commands`, quyền `View Channels`, `Send Messages`,
+     `Attach Files`, `Read Message History`.
      Mở link vừa tạo để mời bot vào server của bạn.
    - Trong Discord: Settings > Advanced > bật Developer Mode. Chuột phải kênh > Copy Channel ID.
-6. **File .env**: chạy `copy .env.example .env`, rồi `notepad .env`, dán token và ID kênh.
+6. **File .env**: chạy `notepad .env`, ghi mỗi biến một dòng dạng `TÊN=giá trị`:
+   - `DISCORD_TOKEN`, `DISCORD_CHANNEL_ID` (bắt buộc).
+   - `TWELVEDATA_API_KEY` (bắt buộc khi `data_source` là `twelvedata`).
+   - `DISCORD_BACKUP_CHANNEL_ID` (tùy chọn): kênh riêng tư để sao lưu `state.json`, `signals.csv`.
+
    Không gửi file này cho ai. Lộ token thì Reset Token ngay.
-7. **Backtest**: `.venv\Scripts\python backtest.py`
+7. **Backtest**: `.venv\Scripts\python backtest.py` (hoặc thêm `--mt5` để dùng trực tiếp dữ liệu & spread từ MT5)
 8. **Chạy bot**: `.venv\Scripts\python bot.py` (dừng bằng Ctrl+C).
-   Máy phải bật, không Sleep, MT5 phải mở.
+   Máy phải bật, không Sleep; dùng `mt5` thì MT5 phải mở.
+   Lệnh Discord: `/status`, `/report`, `/news`, `/export`.
 
 ## config.json (giờ Việt Nam)
 
+- Tin USD mạnh trong tuần được tự tải; `news` dùng để thêm tay.
 - `news`: `"2027-01-13"` bỏ cả ngày; `"2027-01-13 20:30"` chặn tín hiệu trong 60 phút trước và sau.
-  Bạn tự lấy lịch CPI, việc làm, Fed từ lịch kinh tế. Tin Fed thường ra khoảng 01:00-02:00 sáng
+  Tin Fed thường ra khoảng 01:00-02:00 sáng
   hôm sau theo giờ VN: muốn nghỉ thì ghi ngày (không ghi giờ).
 - `early_close`: `{"2026-12-31": "22:00"}` = ngày đó sàn đóng 22:00, bot nhắc trước 15 phút.
   Bot không tự biết lịch nghỉ lễ của sàn.
@@ -42,6 +61,7 @@
 ## Giới hạn cần biết
 
 - TP/SL/TIME trong `signals.csv` là kết quả **lý thuyết**, không phải lệnh thật của bạn.
-- Backtest chỉ lọc tin có trong `news`, chưa tính trượt giá.
+- Backtest chỉ lọc tin có trong `news`, đã trừ trượt giá giả định (`entry_slippage`) và phí qua đêm (`swap_per_night`), nhưng vẫn cần đối chiếu thêm trượt giá thực tế khi vào lệnh tay.
 - Nếu Discord hoặc máy tính tắt, bot không thể cảnh báo bạn. Hãy luôn đặt SL ngay trên MT5.
-- Số dư 50 $: mỗi lệnh thua tối đa khoảng 2 $ (4%), chuỗi thua liên tiếp làm vốn giảm nhanh.
+- `max_sl_distance` đang để `null` nên rủi ro mỗi lệnh KHÔNG bị chặn trần: xem dòng "Rủi ro" trong tín hiệu
+  trước khi vào lệnh. Số dư 50 $ thì chuỗi thua liên tiếp làm vốn giảm nhanh.

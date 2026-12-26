@@ -13,6 +13,7 @@ H1, M1 = "1h", "1min"
 _TIMEOUT = 15
 _tick_cache = {}
 _daily_calls = {"date": None, "count": 0}
+wait_on_limit = False  # chỉ backtest bật: gặp 429 thì chờ rồi gọi lại (live không được chặn)
 
 
 def daily_api_calls():
@@ -39,12 +40,19 @@ def _get(endpoint, params):
     if not key:
         raise RuntimeError("Thiếu TWELVEDATA_API_KEY trong file .env")
     # key đi qua header, không nằm trong URL: lỗi HTTP và log không làm lộ key
-    resp = requests.get(f"{BASE_URL}/{endpoint}", params=params,
-                        headers={"Authorization": f"apikey {key}"}, timeout=_TIMEOUT)
-    today = datetime.now(VN).date().isoformat()
-    if _daily_calls["date"] != today:
-        _daily_calls.update(date=today, count=0)
-    _daily_calls["count"] += 1
+    retries = 3 if wait_on_limit else 0
+    while True:
+        resp = requests.get(f"{BASE_URL}/{endpoint}", params=params,
+                            headers={"Authorization": f"apikey {key}"}, timeout=_TIMEOUT)
+        today = datetime.now(VN).date().isoformat()
+        if _daily_calls["date"] != today:
+            _daily_calls.update(date=today, count=0)
+        _daily_calls["count"] += 1
+        if not (retries and (resp.status_code == 429 or resp.json().get("code") == 429)):
+            break
+        retries -= 1
+        print("Twelve Data giới hạn lượt/phút, chờ 61 giây...")
+        time.sleep(61)
     resp.raise_for_status()
     data = resp.json()
     if isinstance(data, dict) and data.get("status") == "error":
@@ -95,24 +103,24 @@ def bars(cfg, timeframe, start, end):
     """Nến mở trong [start, end), đã đổi sang giờ VN (tự phân trang nếu > 5000 nến)."""
     symbol = cfg.get("api_symbol", "XAU/USD")
     out, seen = [], set()
-    cur = start
-    while cur < end:
+    upper = end  # API trả 5000 nến MỚI NHẤT trong khoảng nên phải phân trang lùi
+    while start < upper:
         data = _get("time_series", {
             "symbol": symbol,
             "interval": timeframe,
             "timezone": "UTC",
             "order": "ASC",
-            "start_date": cur.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-            "end_date": end.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+            "start_date": start.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+            "end_date": upper.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
             "outputsize": 5000,
         })
         values = data.get("values", [])
         if not values:
             break
-        last_t = None
+        first_t = None
         for r in values:
             t = _parse_utc(r["datetime"])
-            last_t = t
+            first_t = t if first_t is None else min(first_t, t)
             if start <= t < end and t not in seen:
                 seen.add(t)
                 out.append({
@@ -123,9 +131,10 @@ def bars(cfg, timeframe, start, end):
                     "c": float(r["close"]),
                     "spread": float(cfg["min_spread"]),
                 })
-        if len(values) < 5000 or last_t is None or last_t <= cur:
+        if len(values) < 5000 or first_t >= upper:
             break
-        cur = last_t + timedelta(seconds=1)
+        upper = first_t - timedelta(seconds=1)
+    out.sort(key=lambda b: b["t"])
     return out
 
 

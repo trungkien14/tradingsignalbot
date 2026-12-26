@@ -4,13 +4,51 @@ import sys
 from collections import Counter
 from datetime import datetime, timedelta
 from itertools import groupby
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
 from bot import get_provider
 from strategy import (HOUR, ROOT, VN, asset_cfg, check_signal_at, compute_indicators,
                       exit_time, find_breakout, get_range, load_config, make_rr_trade,
-                      make_trade, news_day, news_time, pnl, simulate)
+                      make_trade, news_day, news_time, pnl, simulate, trend_ok)
+
+
+def server_date(t, mode):
+    """Ngày theo giờ server (ngược của to_vn): mỗi lần sang ngày là một đêm tính phí."""
+    if mode == "US":
+        return (t.astimezone(ZoneInfo("America/New_York")) + timedelta(hours=7)).date()
+    return t.astimezone(ZoneInfo("Europe/Athens")).date()
+
+
+def apply_costs(trade, cfg, ounces):
+    """Trừ trượt giá do vào lệnh tay trễ, cộng phí qua đêm (âm = mất tiền). SL/TP giữ như tín hiệu."""
+    mode = cfg.get("server_time", "EU")
+    nights = (server_date(trade["exit_time"], mode) - server_date(trade["entry_time"], mode)).days
+    slip = cfg.get("entry_slippage", 0) * ounces
+    swap = nights * cfg.get("swap_per_night", {}).get(trade["direction"], 0) * ounces
+    trade.update(nights=nights, slippage=round(slip, 2), swap=round(swap, 2),
+                 pnl=round(trade["pnl"] - slip + swap, 2))
+    # 1R = số tiền mất nếu chạm đúng SL, nên R không phụ thuộc lot
+    trade["r"] = round(trade["pnl"] / (abs(trade["entry"] - trade["sl"]) * ounces), 3)
+
+
+def r_stats(trades):
+    total = peak = drawdown = 0
+    for t in sorted(trades, key=lambda t: t["exit_time"]):
+        total += t["r"]
+        peak = max(peak, total)
+        drawdown = max(drawdown, peak - total)
+    avg = total / len(trades) if trades else 0
+    return f"{len(trades):4d} lệnh | tổng {total:+7.1f}R | TB {avg:+.3f}R | sụt tối đa {drawdown:5.1f}R"
+
+
+def report_r(trades):
+    print(f"--- Theo R: {r_stats(trades)}")
+    for year in sorted({t["date"].year for t in trades}):
+        for side in ("BUY", "SELL"):
+            part = [t for t in trades if t["date"].year == year and t["direction"] == side]
+            print(f"{year} {side:4}: {r_stats(part)}")
 
 
 def run_day(day, bars, cfg, ounces):
@@ -36,9 +74,10 @@ def run_day(day, bars, cfg, ounces):
     trade, reason = make_trade(direction, entry, *rng, cfg)
     if reason:
         return None, "SL quá rộng" if "vượt" in reason else "giá quay qua SL"
-    result, price, _ = simulate(trade, later)
+    result, price, exit_t = simulate(trade, later)
     trade.update(date=day, result=result, exit_price=round(price, 2),
-                 pnl=pnl(trade, price, ounces))
+                 pnl=pnl(trade, price, ounces), entry_time=first["t"],
+                 exit_time=exit_t + HOUR if result == "TIME" else exit_t)
     return trade, None
 
 
@@ -102,7 +141,8 @@ def backtest_trend(data, acfg, ounces):
             continue
         result, price, exit_t = res
         trade.update(date=day, result=result, exit_price=round(price, 2),
-                     pnl=pnl(trade, price, ounces))
+                     pnl=pnl(trade, price, ounces), entry_time=nxt["t"],
+                     exit_time=exit_t + HOUR if result == "TIME" else exit_t)
         trades.append(trade)
         seen_days.add(day)
         last_exit_t = exit_t + HOUR
@@ -110,6 +150,9 @@ def backtest_trend(data, acfg, ounces):
 
 
 def backtest_asset(name, acfg, data_api):
+    if not acfg.get("enabled", True):
+        print(f"\n[{name}] Đang tắt (enabled=false), bỏ qua.")
+        return []
     info, errors = data_api.verify(acfg)
     if errors:
         print(f"\n[{name}] Bỏ qua: {'; '.join(errors)}")
@@ -128,11 +171,19 @@ def backtest_asset(name, acfg, data_api):
     ounces = acfg["lot"] * info["contract_size"]
     if strat == "asian_range":
         trades, skipped = [], []
+        trend_mode = acfg.get("trend_filter")
+        ind = compute_indicators(data) if trend_mode else None
+        idx_map = {b["t"]: i for i, b in enumerate(data)} if trend_mode else None
         for day, group in groupby(data, key=lambda b: b["t"].date()):
             if not acfg.get("trade_weekends", False) and day.weekday() >= 5:
                 continue
             trade, reason = run_day(day, list(group), acfg, ounces)
             if trade:
+                if trend_mode:
+                    sig_idx = idx_map.get(trade["entry_time"] - HOUR)
+                    if sig_idx is None or not trend_ok(trade["direction"], data, sig_idx, ind, trend_mode):
+                        skipped.append((day, "ngược xu hướng chính"))
+                        continue
                 trades.append(trade)
             else:
                 skipped.append((day, reason))
@@ -141,7 +192,14 @@ def backtest_asset(name, acfg, data_api):
 
     for t in trades:
         t["symbol"] = name
+        apply_costs(t, acfg, ounces)
+    nights = sum(t["nights"] for t in trades)
+    print(f"Chi phí: trượt giá -{sum(t['slippage'] for t in trades):.2f} $ | "
+          f"qua đêm {sum(t['swap'] for t in trades):+.2f} $ ({nights} đêm)")
+    if nights and not any(acfg.get("swap_per_night", {}).values()):
+        print("CẢNH BÁO: swap_per_night đang bằng 0, phí qua đêm CHƯA được tính.")
     report(f"{name} - Toàn bộ", trades, skipped, acfg["balance"])
+    report_r(trades)
     cut = last - timedelta(days=365)
     report(f"{name} - 12 tháng gần nhất", [t for t in trades if t["date"] > cut],
            [s for s in skipped if s[0] > cut], acfg["balance"])
@@ -157,6 +215,7 @@ def main():
     elif "--twelvedata" in sys.argv:
         cfg["data_source"] = "twelvedata"
     data_api = get_provider(cfg)
+    data_api.wait_on_limit = True  # nhiều trang H1 vượt giới hạn lượt/phút
     if not data_api.connected():
         sys.exit(f"Chưa kết nối được nguồn dữ liệu ({cfg.get('data_source', 'mt5')}).")
 
@@ -165,6 +224,10 @@ def main():
         all_trades.extend(backtest_asset(name, asset_cfg(cfg, name), data_api))
 
     if all_trades:
+        # sụt gộp tính theo thứ tự đóng lệnh (chỉ lãi/lỗ đã chốt, không gồm lỗ tạm thời)
+        report("GỘP các mã trên cùng tài khoản", sorted(all_trades, key=lambda t: t["exit_time"]),
+               [], cfg["balance"])
+        report_r(all_trades)
         with (ROOT / "backtest_trades.csv").open("w", newline="", encoding="utf-8-sig") as f:
             writer = csv.DictWriter(f, list(all_trades[0]))
             writer.writeheader()

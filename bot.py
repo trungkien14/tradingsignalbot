@@ -22,7 +22,7 @@ import news_feed
 from strategy import (HOUR, ROOT, VN, asset_cfg, at, check_signal_at, compute_indicators,
                       exit_time, find_breakout, get_range, load_config, make_rr_trade,
                       make_trade, news_day, news_time, pnl, pre_alert_reason, simulate,
-                      trade_exit_time)
+                      trade_exit_time, trend_ok)
 
 STATE, CSV_FILE = ROOT / "state.json", ROOT / "signals.csv"
 FIELDS = ["date", "time", "symbol", "direction", "entry", "sl", "tp", "lot", "risk", "reward",
@@ -114,6 +114,8 @@ class Bot(discord.Client):
             lines = [f"📊 **Trạng thái bot ({now:%H:%M %d/%m} VN)**"]
             for name in self.cfg["assets"]:
                 acfg = asset_cfg(self.cfg, name)
+                if not acfg.get("enabled", True):
+                    continue
                 st = self.asset_state(name)
                 try:
                     t = await run_io(self.data.tick, acfg)
@@ -271,7 +273,7 @@ class Bot(discord.Client):
         await self.restore()
         await self.recover_today_state()
         await self.refresh_news(datetime.now(VN))
-        names = ", ".join(self.cfg["assets"])
+        names = ", ".join(n for n, c in self.cfg["assets"].items() if c.get("enabled", True))
         news_note = f" Đã tải {len(self.auto_news)} tin USD tuần này." if self.auto_news else ""
         await self.say(f"🤖 Bot tín hiệu đã chạy ({names}; không tự đặt lệnh).{news_note} Dùng `/status`, `/report`, `/news`, `/export`.")
 
@@ -320,6 +322,8 @@ class Bot(discord.Client):
             return await self.alert("SYSTEM", msg)
         await self.alert("SYSTEM", None)
         for name in self.cfg["assets"]:
+            if not self.cfg["assets"][name].get("enabled", True):
+                continue
             problem = None
             try:
                 await self.step_asset(name, self.effective_cfg(asset_cfg(self.cfg, name)), now)
@@ -395,15 +399,27 @@ class Bot(discord.Client):
         if strat == "asian_range":
             if now < at(day, "13:00"):
                 return
-            h1 = await run_io(self.data.closed_h1, acfg, at(day, "08:00"), now)
+            trend_mode = acfg.get("trend_filter")
+            fetch_start = now - timedelta(days=60) if trend_mode else at(day, "08:00")
+            h1_all = await run_io(self.data.closed_h1, acfg, fetch_start, now)
             self.h1_hour[name] = now.hour
-            self.h1_cache[name] = h1
+            self.h1_cache[name] = h1_all
+            h1 = [b for b in h1_all if b["t"] >= at(day, "08:00")] if trend_mode else h1_all
             rng = get_range(h1)
             found = find_breakout(h1, *rng, acfg) if rng else None
+            trend_blocked = False
+            if found and trend_mode:
+                bar, direction = found
+                idx = next((i for i, b in enumerate(h1_all) if b["t"] == bar["t"]), None)
+                if idx is None or not trend_ok(direction, h1_all, idx, compute_indicators(h1_all), trend_mode):
+                    found = None
+                    trend_blocked = True
             if not found:
                 last = min(at(day, "22:00"), exit_time(day, acfg))
                 if now >= last + timedelta(minutes=2):
-                    reason = "không có nến H1 đóng ngoài range" if rng else "thiếu nến 08:00-12:00"
+                    reason = ("ngược xu hướng chính" if trend_blocked
+                              else "không có nến H1 đóng ngoài range" if rng
+                              else "thiếu nến 08:00-12:00")
                     await self.skip(name, day, reason)
                 else:
                     await self.maybe_pre_alert(name, acfg, now, rng=rng)
@@ -494,6 +510,9 @@ def check(cfg, data):
     all_errors = []
     for name in cfg["assets"]:
         acfg = asset_cfg(cfg, name)
+        if not acfg.get("enabled", True):
+            print(f"[{name}] Đang tắt (enabled=false), bỏ qua.")
+            continue
         info, errors = data.verify(acfg)
         age = data.tick_age(acfg)
         print(f"[{name}] Thông số:", info, "| Tuổi giá (giây):", None if age is None else round(age))

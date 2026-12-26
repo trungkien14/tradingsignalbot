@@ -14,30 +14,39 @@
   "assets": {
     "GOLDmicro": {
       "strategy": "asian_range",
+      "trend_filter": "ema50_200",
       "api_symbol": "XAU/USD",
       "lot": 0.1,
       "contract_size": 1,
       "min_spread": 0.51,
+      "entry_slippage": 0.51,
       "max_sl_distance": null,
       "trade_weekends": false,
       "exit_mode": "23:00"
     },
     "BTCUSD": {
+      "enabled": false,
       "strategy": "rsi_pullback",
       "api_symbol": "BTC/USD",
       "lot": 0.01,
       "contract_size": 1,
       "min_spread": 20.0,
+      "entry_slippage": 20.0,
+      "swap_per_night": {"BUY": -19.64, "SELL": -13.09},
       "max_sl_distance": null,
       "trade_weekends": true,
       "exit_mode": "72h"
     },
     "ETHUSD": {
       "strategy": "donchian_trend72",
+      "donchian_lookback": 120,
+      "min_adx": 25,
       "api_symbol": "ETH/USD",
       "lot": 0.02,
       "contract_size": 1,
       "min_spread": 2.0,
+      "entry_slippage": 2.0,
+      "swap_per_night": {"BUY": -0.65, "SELL": -0.43},
       "max_sl_distance": null,
       "trade_weekends": true,
       "exit_mode": "72h"

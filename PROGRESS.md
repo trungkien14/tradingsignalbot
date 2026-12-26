@@ -1,29 +1,48 @@
-# PROGRESS
+# PROGRESS — Trading Signal Bot
 
-## Đã làm (đã kiểm chứng)
-- 25/12: `bot.py --check` đạt 8/8 test; MT5 kết nối được; GOLDmicro contract 1 oz, lot min 0.1, USD, đòn bẩy 66.
+## QUY ƯỚC GHI (đọc trước, áp dụng mọi phiên)
+1. **Việc còn dở / chưa kiểm chứng / bước tiếp theo CHỈ ghi ở MỤC 1 (Sổ việc).** Nhật ký (mục 2) chỉ ghi ĐÃ LÀM.
+2. Cuối phiên: (a) thêm 1-3 dòng vào Nhật ký; (b) việc mới thêm vào Sổ việc; (c) việc xong chuyển sang mục 3 "Đã đóng" kèm ngày, KHÔNG xóa lặng; (d) cập nhật dòng "Cập nhật lần cuối".
+3. Phân biệt CHƯA KIỂM CHỨNG (code đã viết, chưa chạy) với CHƯA LÀM.
+4. Mỗi dòng Sổ việc: việc | vì sao | file/vị trí | ưu tiên.
+5. Kiến trúc/quyết định thiết kế -> CONTEXT.md, không ghi ở đây.
 
-- 26/12: `unittest` 18/18 (gồm test lỗi 4, 5, 6); `bot.py --check` đạt, tuổi giá 62/2/3 giây; bot khởi động trên máy, tải được 2 tin USD.
+## 1. SỔ VIỆC (NGUỒN SỰ THẬT DUY NHẤT) — cập nhật lần cuối: 26/12
 
-## Chưa kiểm chứng
-- Lỗi 4, 5, 6 trên luồng live (test đã đạt): thử `/status` lúc vừa khởi động và cuối tuần.
-- 26/12: sao lưu/khôi phục qua Discord. Cần kênh riêng tư (xem, gửi, đính kèm file, đọc lịch sử) và `DISCORD_BACKUP_CHANNEL_ID` trên Render/.env; thử restart rồi `/export`, `/status`.
-- 26/12: chạm TP/SL thì ghi kết quả sớm (dò M1 mỗi giờ, thêm tối đa ~72 lượt API/ngày); lệnh đã ghi kết quả không còn được nhắc đóng.
-- 26/12: API key Twelve Data gửi qua header `Authorization`, không còn trong URL/lỗi/log.
-- 26/12: lỗi một mã không còn chặn mã sau, có báo Discord (`step()` + 1 test).
-- 26/12: live BTC/ETH tải 60 ngày H1 (trước 14) để EMA200 khớp backtest.
-- 26/12: sửa giờ giá Twelve Data (`last_quote_at`); `/status` hiện công khai, kèm tuổi giá. Cần restart bot; theo dõi quota API (trước đây cảnh báo giá cũ chặn bớt lời gọi).
-- backtest.py, luồng live của bot.py, tính ký quỹ (mới rà bằng mắt).
-- MT5 báo balance 0.0 (tài khoản chưa nạp hoặc đăng nhập nhầm?).
-- `server_time: EU` cho XM; `min_spread: 0.51` lấy từ lúc sàn nghỉ, đo lại khi thị trường mở.
-- Tin nhắn Discord và luồng live: cần thị trường mở (25/12 nghỉ lễ).
+### A. Nợ KIỂM CHỨNG (làm trước khi thêm tính năng)
+- [A13] Bot trên host: kiểm `/status`, sau đó restart xem có giữ được trạng thái không, và host có tự ngủ không. | bạn báo đã chạy, chưa có kết quả kiểm | `bot.py`, host | CAO
+- [B6] Theo dõi tín hiệu trên demo (forward test) cho bộ tham số mới (`GOLDmicro` `ema50_200`, `ETHUSD` `donchian_lookback=120, min_adx=25`) và ghi giá khớp tay để đo trượt giá thực tế. | tránh overfit dữ liệu quá khứ & kiểm tra `entry_slippage` | `config.json`, `signals.csv` | TB
 
-## Còn dở
-Lỗi tìm thấy khi rà 26/12 (chưa sửa, xếp theo mức độ):
-- `news`, `early_close` trong config.json đang trống, người dùng tự điền.
+### B. Tính năng/cải tiến CHƯA LÀM (chỉ làm khi bạn yêu cầu, từng cái một)
 
-## Bước tiếp
-1. `backtest.py`. 2. Tạo bot Discord và .env (README bước 5-6). 3. Chạy bot vài ngày trên demo, đối chiếu giờ nến với chart.
+### C. Quyết định hành vi đang mở
+- Chưa có.
+
+### D. KHÔNG LÀM (chủ ý, chỉ làm nếu đổi hợp đồng)
+- Đặt/sửa/đóng lệnh: bot chỉ gửi tín hiệu.
+
+### Bước tiếp
+1. Kiểm A13; thực hiện B6 (theo dõi forward test trên demo và đo trượt giá thực tế).
+
+## 2. NHẬT KÝ PHIÊN (chỉ ghi ĐÃ LÀM)
+- 25/12 (đã kiểm chứng): `bot.py --check` đạt 8/8 test; MT5 kết nối được; GOLDmicro contract 1 oz, lot min 0.1, USD, đòn bẩy 66.
+- 26/12 (đã kiểm chứng): `unittest` 18/18 (gồm test lỗi 4, 5, 6); `bot.py --check` đạt, tuổi giá 62/2/3 giây; bot khởi động trên máy, tải được 2 tin USD.
+- 26/12: viết code các mục A2-A7 (trạng thái kiểm chứng ở Sổ việc).
+- 26/12: chuyển PROGRESS.md, CONTEXT.md, Learning.md sang khung tài liệu mới (đã kiểm chứng: bạn xem diff và chấp nhận).
+- 26/12: sửa README.md cho khớp code (A12).
+- 26/12: sửa code B2 (chưa chạy).
+- 26/12: thêm chi phí và báo cáo gộp vào backtest (chưa chạy).
+- 26/12 (đã kiểm chứng): `backtest.py` chạy được, dữ liệu 31/05-25/12. GOLDmicro 131 lệnh +77.99 $ (DD 16.43); BTCUSD 49 lệnh +188.06 $ (DD 62.33); ETHUSD 48 lệnh -7.25 $ (DD 11.45).
+- 26/12: thêm báo cáo theo R vào backtest (chưa chạy).
+- 26/12 (đã kiểm chứng): lấy thông số MT5 (XM) để điền `swap_per_night` cho `BTCUSD`/`ETHUSD`; chạy lại backtest (Twelve Data) ra gộp 1252 lệnh +31.27 $ (-2.4R, Max DD 333.95 $), phát hiện `BTCUSD` lỗ sau swap (-27.15 $, DD 297.93 $).
+- 26/12 (đã kiểm chứng): chạy thử nghiệm & kiểm tra sensitivity/bán niên chống overfitting trên dữ liệu MT5 thật; cập nhật `strategy.py`, `bot.py`, `backtest.py`, `config.json`, `test_strategy.py` (`unittest` 20/20 pass; `backtest.py --mt5` đạt gộp 564 lệnh, +97.92 $, +40.7R, Max DD 42.28 $).
+
+## 3. ĐÃ ĐÓNG
+- [B5] 26/12 (đã kiểm chứng): điền `swap_per_night` thật từ MT5 XM (`BTCUSD`: `-19.64 / -13.09`, `ETHUSD`: `-0.65 / -0.43`) và tắt `BTCUSD` (`enabled: false`), thêm lọc `ema50_200` cho `GOLDmicro` và `donchian_lookback=120, min_adx=25` cho `ETHUSD`.
+- [B3] 26/12 (đã kiểm chứng): 1252 lệnh, +3.3R (TB +0.003R), sụt 42.9R, chưa tính swap. Không nhóm mã/chiều nào dương cả 2024, 2025 và 2026 -> chưa lọc, chưa có lợi thế được chứng minh.
+- [B2] 26/12 (đã kiểm chứng): dữ liệu 27/12/2023-25/12/2026, chờ 429 hoạt động.
+- [B4] 26/12 (đã kiểm chứng): net sau trượt giá (chưa có swap) GOLD +36.32 $ (DD 93.08), BTC +29.53 $ (DD 257.87), ETH +24.79 $ (DD 32.08), gộp +90.64 $ (DD 301.83), 1252 lệnh.
+- [A12] README.md sửa theo code: đóng 26/12, bạn đã xem diff.
 
 ## Lệnh tôi cần chạy
 - `.venv\Scripts\python bot.py --check` (tuổi giá BTC/ETH phải dưới 600 giây)
