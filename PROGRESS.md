@@ -3,7 +3,10 @@
 ## Đã làm (đã kiểm chứng)
 - 25/12: `bot.py --check` đạt 8/8 test; MT5 kết nối được; GOLDmicro contract 1 oz, lot min 0.1, USD, đòn bẩy 66.
 
+- 26/12: `unittest` 18/18 (gồm test lỗi 4, 5, 6); `bot.py --check` đạt, tuổi giá 62/2/3 giây; bot khởi động trên máy, tải được 2 tin USD.
+
 ## Chưa kiểm chứng
+- Lỗi 4, 5, 6 trên luồng live (test đã đạt): thử `/status` lúc vừa khởi động và cuối tuần.
 - 26/12: sao lưu/khôi phục qua Discord. Cần kênh riêng tư (xem, gửi, đính kèm file, đọc lịch sử) và `DISCORD_BACKUP_CHANNEL_ID` trên Render/.env; thử restart rồi `/export`, `/status`.
 - 26/12: chạm TP/SL thì ghi kết quả sớm (dò M1 mỗi giờ, thêm tối đa ~72 lượt API/ngày); lệnh đã ghi kết quả không còn được nhắc đóng.
 - 26/12: API key Twelve Data gửi qua header `Authorization`, không còn trong URL/lỗi/log.
@@ -17,11 +20,6 @@
 
 ## Còn dở
 Lỗi tìm thấy khi rà 26/12 (chưa sửa, xếp theo mức độ):
-1. Người dùng: tìm `apikey=` trong kênh Discord và log (Render, bot.log); có thì đổi key Twelve Data.
-2. Gói miễn phí Render ngủ sau 15 phút không có truy cập: cần dịch vụ ping miễn phí gọi URL bot.
-4. Tải tin lỗi thì cả ngày không thử lại (`refresh_news`).
-5. Gọi HTTP đồng bộ trong vòng async; `/status` có thể quá hạn 3 giây.
-6. Nhỏ: ngoài giờ kiểm tra vẫn báo "dữ liệu bình thường"; `/status` ghi vàng "đang canh" cả cuối tuần.
 - `news`, `early_close` trong config.json đang trống, người dùng tự điền.
 
 ## Bước tiếp

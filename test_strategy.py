@@ -1,8 +1,9 @@
 import asyncio
 import os
 import tempfile
+import threading
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -112,12 +113,43 @@ class StrategyTest(unittest.TestCase):
         fake.cfg = {"assets": {"A": {}, "B": {}}}
         fake.maybe_weekly_report, fake.alert = AsyncMock(), AsyncMock()
         fake.backup = AsyncMock()
+        fake.refresh_news = AsyncMock()
         fake.step_asset = AsyncMock(side_effect=[RuntimeError("url?apikey=SECRET"), None])
         with self.assertLogs("bot", "ERROR"):
             asyncio.run(bot.Bot.step(fake, datetime.now(VN)))
         self.assertEqual(fake.step_asset.await_count, 2)
         self.assertIn("RuntimeError", str(fake.alert.await_args_list))
         self.assertNotIn("SECRET", str(fake.alert.await_args_list))
+
+    def test_news_retry_after_failure(self):
+        fake = MagicMock(auto_news=[], news_fetched_day=None, news_retry_at=None)
+        start = at(DAY, "09:00")
+        with patch("bot.news_feed.fetch_usd_high_impact", side_effect=[OSError("down"), []]) as fetch:
+            with self.assertLogs("bot", "WARNING"):
+                asyncio.run(bot.Bot.refresh_news(fake, start))
+            asyncio.run(bot.Bot.refresh_news(fake, start + timedelta(minutes=29)))
+            self.assertEqual(fetch.call_count, 1)
+            asyncio.run(bot.Bot.refresh_news(fake, start + timedelta(minutes=30)))
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(fake.news_fetched_day, DAY.isoformat())
+
+    def test_blocking_call_leaves_event_loop_free(self):
+        async def run():
+            release = threading.Event()
+            task = asyncio.create_task(bot.run_io(release.wait, 5))
+            await asyncio.sleep(0)
+            release.set()  # nếu event loop bị chặn thì wait hết hạn và trả False
+            return await task
+
+        self.assertTrue(asyncio.run(run()))
+
+    def test_no_recovery_message_when_price_not_checked(self):
+        for now in (at(DAY, "05:00"), at(date(2026, 3, 7), "10:00")):  # ngoài giờ, thứ Bảy
+            fake = MagicMock(infos={"A": {}}, problems={"A": "cũ"}, alert=AsyncMock())
+            fake.asset_state.return_value = {"day": now.date().isoformat(), "open": None}
+            asyncio.run(bot.Bot.step_asset(fake, "A", {"early_close": {}}, now))
+            fake.alert.assert_not_awaited()
+            self.assertNotIn("A", fake.problems)
 
     def test_resolve_before_exit_only_on_tp_or_sl(self):
         trade = {"direction": "BUY", "entry": 106, "sl": 95, "tp": 128, "date": DAY.isoformat(),

@@ -1,4 +1,5 @@
 """Bot Discord CHỈ gửi tín hiệu (vàng, crypto). Chạy: python bot.py  |  Kiểm tra: python bot.py --check"""
+import asyncio
 import csv
 import json
 import logging
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import threading
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -26,6 +28,13 @@ STATE, CSV_FILE = ROOT / "state.json", ROOT / "signals.csv"
 FIELDS = ["date", "time", "symbol", "direction", "entry", "sl", "tp", "lot", "risk", "reward",
           "margin", "spread", "result", "exit_price", "exit_time", "pnl"]
 log = logging.getLogger("bot")
+# đúng 1 luồng: thư viện MT5 và cache/bộ đếm Twelve Data không bị gọi song song
+_IO = ThreadPoolExecutor(max_workers=1)
+
+
+async def run_io(fn, *args):
+    """Chạy lời gọi chặn (HTTP, MT5) ngoài event loop để Discord vẫn được phục vụ."""
+    return await asyncio.get_running_loop().run_in_executor(_IO, fn, *args)
 
 
 def get_provider(cfg):
@@ -91,6 +100,7 @@ class Bot(discord.Client):
         self.backed_up = None
         self.auto_news = []
         self.news_fetched_day = None
+        self.news_retry_at = None
         default_poll = 300 if cfg.get("data_source", "mt5") == "twelvedata" else 15
         self.loop_step.change_interval(seconds=cfg.get("poll_seconds", default_poll))
         self._register_commands()
@@ -98,6 +108,7 @@ class Bot(discord.Client):
     def _register_commands(self):
         @self.tree.command(name="status", description="Xem trạng thái bot, giá hiện tại và số lượt API")
         async def cmd_status(interaction: discord.Interaction):
+            await interaction.response.defer()  # Discord chỉ chờ 3 giây, lấy giá có thể lâu hơn
             now = datetime.now(VN)
             today = now.date().isoformat()
             lines = [f"📊 **Trạng thái bot ({now:%H:%M %d/%m} VN)**"]
@@ -105,8 +116,8 @@ class Bot(discord.Client):
                 acfg = asset_cfg(self.cfg, name)
                 st = self.asset_state(name)
                 try:
-                    t = self.data.tick(acfg)
-                    age = self.data.tick_age(acfg)
+                    t = await run_io(self.data.tick, acfg)
+                    age = await run_io(self.data.tick_age, acfg)
                     price_txt = f"`{t.bid}`" if t else "`không có`"
                     if t and age is not None:
                         price_txt += f", giá {max(0, age) / 60:.0f} phút trước"
@@ -115,6 +126,8 @@ class Bot(discord.Client):
                 if st.get("open"):
                     o = st["open"]
                     state_txt = f"đang mở **{o['direction']}** @ {o['entry']} (SL {o['sl']} / TP {o['tp']})"
+                elif not acfg.get("trade_weekends", False) and now.weekday() >= 5:
+                    state_txt = "nghỉ cuối tuần"
                 elif st.get("day") == today:
                     state_txt = "đã xử lý hôm nay"
                 else:
@@ -122,7 +135,7 @@ class Bot(discord.Client):
                 lines.append(f"• **{name}** ({price_txt}): {state_txt}")
             if hasattr(self.data, "daily_api_calls"):
                 lines.append(f"• Twelve Data hôm nay: `{self.data.daily_api_calls()} / 800` lượt")
-            await interaction.response.send_message("\n".join(lines))
+            await interaction.followup.send("\n".join(lines))
 
         @self.tree.command(name="report", description="Tổng kết kết quả lý thuyết từ signals.csv")
         async def cmd_report(interaction: discord.Interaction):
@@ -239,24 +252,25 @@ class Bot(discord.Client):
         except Exception:
             log.exception("Không khôi phục được trạng thái từ lịch sử Discord")
 
-    def refresh_news(self, now):
+    async def refresh_news(self, now):
         today = now.date().isoformat()
-        if self.news_fetched_day == today:
+        if self.news_fetched_day == today or (self.news_retry_at and now < self.news_retry_at):
             return
         try:
-            self.auto_news = news_feed.fetch_usd_high_impact()
+            self.auto_news = await run_io(news_feed.fetch_usd_high_impact)
             self.news_fetched_day = today
             log.info("Đã tải %d tin USD mạnh tuần này", len(self.auto_news))
         except Exception:
-            log.warning("Không tải được lịch tin tự động, dùng tạm config.json", exc_info=True)
-            self.news_fetched_day = today
+            # không thử lại mỗi chu kỳ để feed khỏi chặn; tin đã tải trước đó vẫn giữ
+            self.news_retry_at = now + timedelta(minutes=30)
+            log.warning("Không tải được lịch tin tự động, thử lại sau 30 phút", exc_info=True)
 
     @loop_step.before_loop
     async def wait_login(self):
         await self.wait_until_ready()
         await self.restore()
         await self.recover_today_state()
-        self.refresh_news(datetime.now(VN))
+        await self.refresh_news(datetime.now(VN))
         names = ", ".join(self.cfg["assets"])
         news_note = f" Đã tải {len(self.auto_news)} tin USD tuần này." if self.auto_news else ""
         await self.say(f"🤖 Bot tín hiệu đã chạy ({names}; không tự đặt lệnh).{news_note} Dùng `/status`, `/report`, `/news`, `/export`.")
@@ -297,9 +311,9 @@ class Bot(discord.Client):
         save_state(self.state)
 
     async def step(self, now):
-        self.refresh_news(now)
+        await self.refresh_news(now)
         await self.maybe_weekly_report(now)
-        if not self.data.connected():
+        if not await run_io(self.data.connected):
             msg = ("Mất kết nối Twelve Data API (kiểm tra TWELVEDATA_API_KEY)."
                    if self.cfg.get("data_source", "mt5") == "twelvedata"
                    else "MT5 mất kết nối. Mở terminal và kiểm tra mạng.")
@@ -324,7 +338,7 @@ class Bot(discord.Client):
         if self.pre_alerted.get(name) == key:
             return
         bars = self.h1_cache.get(name)
-        t = self.data.tick(acfg)
+        t = await run_io(self.data.tick, acfg)
         if not bars or t is None:
             return
         reason = pre_alert_reason(bars, t.bid, acfg, rng=rng)
@@ -345,24 +359,28 @@ class Bot(discord.Client):
                 save_state(self.state)
         # 2) Xác minh thông số mã
         if name not in self.infos:
-            info, errors = self.data.verify(acfg)
+            info, errors = await run_io(self.data.verify, acfg)
             if errors:
                 return await self.alert(name, "Không phát tín hiệu: " + "; ".join(errors))
             self.infos[name] = info
         # 3) Ghi kết quả (lý thuyết): chạm TP/SL hoặc đã hết giờ
         if trade:
             await self.resolve(name, acfg, trade, now)
+        # ngoài giờ kiểm tra giá: xóa cảnh báo trong im lặng, không báo "đã bình thường"
         if not acfg.get("trade_weekends", False) and now.weekday() >= 5:
-            return await self.alert(name, None)
+            self.problems.pop(name, None)
+            return
         # 4) Dữ liệu cũ (chỉ kiểm tra trong giờ giao dịch)
         day = now.date()
         if at(day, "08:00") <= now < exit_time(day, acfg):
-            age = self.data.tick_age(acfg)
+            age = await run_io(self.data.tick_age, acfg)
             if age is None or age > acfg["max_tick_age_seconds"]:
                 return await self.alert(name, "Dữ liệu giá bị cũ (hoặc thị trường nghỉ lễ). Không tin giá lúc này.")
             if age < -120:
                 return await self.alert(name, "Giờ server lệch: kiểm tra server_time trong config.json và đồng hồ máy.")
-        await self.alert(name, None)
+            await self.alert(name, None)
+        else:
+            self.problems.pop(name, None)
         # 5) Tín hiệu
         strat = acfg.get("strategy", "asian_range")
         if st["day"] == day.isoformat() or st["open"] is not None:
@@ -377,7 +395,7 @@ class Bot(discord.Client):
         if strat == "asian_range":
             if now < at(day, "13:00"):
                 return
-            h1 = self.data.closed_h1(acfg, at(day, "08:00"), now)
+            h1 = await run_io(self.data.closed_h1, acfg, at(day, "08:00"), now)
             self.h1_hour[name] = now.hour
             self.h1_cache[name] = h1
             rng = get_range(h1)
@@ -396,13 +414,13 @@ class Bot(discord.Client):
                 return await self.skip(name, day, f"nến phá range đóng lúc {closed_at:%H:%M}, bot đã lỡ tín hiệu")
             if news_time(closed_at, acfg):
                 return await self.skip(name, day, "tín hiệu trùng khung giờ tin")
-            tick = self.data.tick(acfg)
+            tick = await run_io(self.data.tick, acfg)
             if tick is None:
                 return
             new, reason = make_trade(direction, tick.ask if direction == "BUY" else tick.bid, *rng, acfg)
         else:
             # EMA200 cần lịch sử dài để khớp backtest; 60 ngày vẫn chỉ tốn 1 lượt API
-            h1 = self.data.closed_h1(acfg, now - timedelta(days=60), now)
+            h1 = await run_io(self.data.closed_h1, acfg, now - timedelta(days=60), now)
             self.h1_hour[name] = now.hour
             self.h1_cache[name] = h1
             if len(h1) < 205:
@@ -418,7 +436,7 @@ class Bot(discord.Client):
                 return
             if news_time(closed_at, acfg):
                 return await self.skip(name, day, "tín hiệu trùng khung giờ tin")
-            tick = self.data.tick(acfg)
+            tick = await run_io(self.data.tick, acfg)
             if tick is None:
                 return
             direction, sl_mult, atr_val = sig
@@ -429,7 +447,7 @@ class Bot(discord.Client):
         if reason:
             return await self.skip(name, day, reason)
         ounces = acfg["lot"] * self.infos[name]["contract_size"]
-        margin = self.data.margin(acfg, direction, new["entry"])
+        margin = await run_io(self.data.margin, acfg, direction, new["entry"])
         new.update(date=day.isoformat(), time=f"{now:%H:%M:%S}", symbol=name, lot=acfg["lot"],
                    risk=round(abs(new["entry"] - new["sl"]) * ounces, 2),
                    reward=round(abs(new["tp"] - new["entry"]) * ounces, 2),
@@ -454,7 +472,8 @@ class Bot(discord.Client):
         hour = (now.date(), now.hour)
         if now < end and self.tp_sl_checked.get(name) == hour:
             return  # trước giờ thoát chỉ dò TP/SL mỗi giờ một lần để tiết kiệm lượt API
-        result = simulate(trade, self.data.bars(acfg, self.data.M1, sent, min(now, end)))
+        m1 = await run_io(self.data.bars, acfg, self.data.M1, sent, min(now, end))
+        result = simulate(trade, m1)
         self.tp_sl_checked[name] = hour
         if result is None or (result[0] == "TIME" and now < end):
             return  # chưa có nến M1 hoặc lệnh còn đang chạy
