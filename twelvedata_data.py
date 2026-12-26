@@ -88,7 +88,6 @@ def verify(cfg):
         "spread": cfg["min_spread"],
         "currency": "USD",
         "leverage": leverage,
-        "balance": cfg.get("balance", 50),
     }
     if contract != 1:
         errors.append(f"Contract size = {contract}, bot yêu cầu 1 oz")

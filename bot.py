@@ -162,15 +162,28 @@ class Bot(discord.Client):
 
         @self.tree.command(name="news", description="Xem lịch tin mạnh USD sắp tới")
         async def cmd_news(interaction: discord.Interaction):
-            manual = self.cfg.get("news", [])
-            auto = [f"`{e['time']}` {e['title']}" for e in self.auto_news]
+            now = f"{datetime.now(VN):%Y-%m-%d %H:%M}"
+            # chỉ lọc phần hiển thị; bộ chặn tín hiệu vẫn cần cả tin đã qua trong ngày
+            manual = [x for x in self.cfg.get("news", []) if x >= now[:len(x)]]  # mục chỉ có ngày: giữ hết ngày đó
+            auto = []
+            for e in self.auto_news:
+                if e["time"] < now:
+                    continue
+                title = e["title"]
+                for short, full in (("m/m", "(so với tháng trước)"), ("q/q", "(so với quý trước)"),
+                                    ("y/y", "(so với cùng kỳ năm trước)")):
+                    title = title.replace(short, full)
+                auto.append(f"`{e['time']}` {title}")
             parts = []
             if auto:
-                parts.append("**Tin USD tự động tuần này:**\n" + "\n".join(auto[:15]))
+                parts.append("**Tin USD mạnh sắp tới (giờ VN):**\n" + "\n".join(auto[:15]))
+            elif self.news_fetched_day:
+                parts.append("Không còn tin USD mạnh nào sắp tới trong tuần này.")
+            else:
+                parts.append("⚠️ Chưa tải được lịch tin USD tự động.")
             if manual:
                 parts.append("**Tin thủ công (config.json):**\n" + ", ".join(f"`{x}`" for x in manual))
-            await interaction.response.send_message(
-                "\n\n".join(parts) if parts else "Chưa có tin nào được ghi nhận.", ephemeral=True)
+            await interaction.response.send_message("\n\n".join(parts))
 
         @self.tree.command(name="export", description="Tải file signals.csv về máy")
         async def cmd_export(interaction: discord.Interaction):
@@ -500,7 +513,6 @@ class Bot(discord.Client):
                    reward=round(abs(new["tp"] - new["entry"]) * ounces, 2),
                    margin=None if margin is None else round(margin, 2),
                    spread=round(tick.ask - tick.bid, 2), result="OPEN", sent=now.isoformat())
-        margin_text = "không đọc được" if margin is None else f"{margin:.2f} $"
         min_rr = acfg.get("min_entry_rr", 1.0)
         limit_op = "<=" if direction == "BUY" else ">="
         limit_price = valid_entry_limit(new, min_rr)
@@ -509,7 +521,6 @@ class Bot(discord.Client):
             f"Vùng vào hợp lệ: {limit_op} {limit_price} (R:R >= {min_rr:.1f})\n"
             f"SL: {new['sl']}\n"
             f"TP: {new['tp']}\nLot tham khảo: {acfg['lot']}\nRủi ro: {new['risk']} $ | Lãi: {new['reward']} $\n"
-            f"Ký quỹ tham khảo: {margin_text}\nSpread: {new['spread']} $\n"
             f"Lúc: {now:%H:%M %d/%m/%Y} (giờ VN)\nBạn tự quyết định có vào lệnh hay không.")
         st["day"] = day.isoformat()
         st["open"] = new

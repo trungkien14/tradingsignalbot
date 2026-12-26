@@ -13,7 +13,14 @@
 - [A13] Bot trên host: kiểm `/status`, sau đó restart xem có giữ được trạng thái không, và host có tự ngủ không. | bạn báo đã chạy, chưa có kết quả kiểm | `bot.py`, host | CAO
 - [B6] Theo dõi tín hiệu trên demo (forward test) cho bộ tham số mới (`GOLDmicro` `ema50_200`, `ETHUSD` `donchian_lookback=120, min_adx=25`) và ghi giá khớp tay để đo trượt giá thực tế. | tránh overfit dữ liệu quá khứ & kiểm tra `entry_slippage` | `config.json`, `signals.csv` | TB
 
+- [A14] `/news` mới: chỉ tin sắp tới, chú thích m/m q/q y/y, trả lời công khai. Chạy `bot.py --check`, deploy lên host rồi gõ `/news`. | code đã sửa 26/12, chưa chạy | `bot.py` `cmd_news` | TB
+
+- [A15] Bỏ vốn `balance` 50 $: chạy `backtest.py`. | code đã sửa 26/12, chưa chạy | `config.json`, `backtest.py`, `twelvedata_data.py` | TB
+
+- [A16] Tin tín hiệu đã bỏ Ký quỹ, Spread: chạy `bot.py --check`, deploy, xem tín hiệu kế tiếp. | chưa chạy | `bot.py` `step_asset` | TB
+
 ### B. Tính năng/cải tiến CHƯA LÀM (chỉ làm khi bạn yêu cầu, từng cái một)
+- [A17] `SOLUSD` đã thêm (`enabled: true`), CHƯA deploy trước khi chạy `backtest.py`: cần dương sau chi phí ở cả 3 năm, không đạt thì `enabled: false`. `min_spread`/`entry_slippage` 0.3, swap -0.05 là SỐ GIẢ ĐỊNH, thay bằng số XM. Theo dõi quota Twelve Data (8 lượt/phút, 800/ngày). | chưa chạy | `config.json` | CAO
 
 ### C. Quyết định hành vi đang mở
 - Chưa có.
@@ -38,6 +45,14 @@
 - 26/12 (đã kiểm chứng): chạy thử nghiệm & kiểm tra sensitivity/bán niên chống overfitting trên dữ liệu MT5 thật; cập nhật `strategy.py`, `bot.py`, `backtest.py`, `config.json`, `test_strategy.py` (`unittest` 20/20 pass; `backtest.py --mt5` đạt gộp 564 lệnh, +97.92 $, +40.7R, Max DD 42.28 $).
 - 26/12 (đã kiểm chứng): backtest `BTCUSD` intraday (đóng 23:00 VN, `nights=0`) trên 26.267 nến H1 MT5 thật (27/12/2023-25/12/2026) cho thấy `asian_range`, `rsi_pullback`, `donchian_trend72` đều không dương ổn định theo `$` qua cả 3 năm sau spread (30 $) + slippage (20 $) -> giữ `BTCUSD` tắt.
 - 26/12 (đã kiểm chứng): nâng cấp `/report` & tổng kết tuần (tổng R, PF, Max DD, tổng gộp), thêm cảnh báo sức khỏe bot (Twelve Data >= 85% quota ngày, lỗi `news_feed` >= 3 lần liên tiếp) và vùng giá vào lệnh hợp lệ (`valid_entry_limit`, mặc định `R:R >= 1.0`) trong tin nhắn tín hiệu (`unittest` 22/22 pass; `bot.py --check` đạt).
+
+- 26/12: sửa `/news` (lọc tin đã qua, chú thích kỳ so sánh, bỏ ephemeral); chưa chạy (A14).
+
+- 26/12: bỏ vốn 50 $ khỏi config, backtest, Twelve Data, README; chưa chạy (A15).
+
+- 26/12: bỏ dòng Ký quỹ, Spread khỏi tin tín hiệu; chưa chạy (A16).
+
+- 26/12: thêm `SOLUSD` (`donchian_trend72`) vào `config.json`, README; chưa chạy (A17).
 
 ## 3. ĐÃ ĐÓNG
 - [B5] 26/12 (đã kiểm chứng): điền `swap_per_night` thật từ MT5 XM (`BTCUSD`: `-19.64 / -13.09`, `ETHUSD`: `-0.65 / -0.43`) và tắt `BTCUSD` (`enabled: false`), thêm lọc `ema50_200` cho `GOLDmicro` và `donchian_lookback=120, min_adx=25` cho `ETHUSD`.

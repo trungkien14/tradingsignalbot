@@ -7,6 +7,7 @@
 | GOLDmicro | `asian_range`: nến H1 đóng ngoài range 08:00-12:00, lọc xu hướng `EMA50/200` | cạnh đối diện của range | 23:00 cùng ngày | nghỉ |
 | BTCUSD *(đang tắt)* | `rsi_pullback`: RSI(6) hồi lại theo xu hướng EMA50/200 (`enabled: false`) | 3 x ATR(14) | 72 giờ | chạy |
 | ETHUSD | `donchian_trend72`: phá đỉnh/đáy 120 nến H1 theo xu hướng, `ADX(14) >= 25` | 2.5 x ATR(14) | 72 giờ | chạy |
+| SOLUSD *(chưa backtest)* | giống ETHUSD | 2.5 x ATR(14) | 72 giờ | chạy |
 
 TP = `rr` x khoảng SL (đang là 1.5). Mỗi mã tối đa một tín hiệu mỗi ngày, và không phát mới khi lệnh cũ còn mở. Tin nhắn tín hiệu kèm **Vùng vào hợp lệ** (mặc định giữ `R:R >= 1.0`, chỉnh bằng `min_entry_rr`) để tránh đuổi giá khi mở app trễ.
 
@@ -64,4 +65,4 @@ Nguồn giá chọn bằng `data_source`: `twelvedata` (đang dùng, cần `TWEL
 - Backtest chỉ lọc tin có trong `news`, đã trừ trượt giá giả định (`entry_slippage`) và phí qua đêm (`swap_per_night`), nhưng vẫn cần đối chiếu thêm trượt giá thực tế khi vào lệnh tay.
 - Nếu Discord hoặc máy tính tắt, bot không thể cảnh báo bạn. Hãy luôn đặt SL ngay trên MT5.
 - `max_sl_distance` đang để `null` nên rủi ro mỗi lệnh KHÔNG bị chặn trần: xem dòng "Rủi ro" trong tín hiệu
-  trước khi vào lệnh. Số dư 50 $ thì chuỗi thua liên tiếp làm vốn giảm nhanh.
+  trước khi vào lệnh. Khối lượng vào lệnh do bạn tự quyết định.

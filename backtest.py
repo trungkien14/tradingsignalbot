@@ -81,9 +81,8 @@ def run_day(day, bars, cfg, ounces):
     return trade, None
 
 
-def report(title, trades, skipped, balance):
-    equity = peak = balance
-    drawdown = streak = worst = 0
+def report(title, trades, skipped):
+    equity = peak = drawdown = streak = worst = 0
     for t in trades:
         equity += t["pnl"]
         peak = max(peak, equity)
@@ -94,7 +93,7 @@ def report(title, trades, skipped, balance):
     print(f"\n=== {title} ===")
     print(f"Số lệnh: {len(trades)} | {dict(Counter(t['result'] for t in trades))}")
     print(f"Tỉ lệ thắng: {wins / len(trades) * 100 if trades else 0:.1f}%")
-    print(f"Lãi ròng: {equity - balance:+.2f} $ | Max drawdown: {drawdown:.2f} $")
+    print(f"Lãi ròng: {equity:+.2f} $ | Max drawdown: {drawdown:.2f} $")
     print(f"Chuỗi thua dài nhất: {worst}")
     print(f"Ngày bỏ qua: {len(skipped)} | {dict(Counter(r for _, r in skipped))}")
 
@@ -198,11 +197,11 @@ def backtest_asset(name, acfg, data_api):
           f"qua đêm {sum(t['swap'] for t in trades):+.2f} $ ({nights} đêm)")
     if nights and not any(acfg.get("swap_per_night", {}).values()):
         print("CẢNH BÁO: swap_per_night đang bằng 0, phí qua đêm CHƯA được tính.")
-    report(f"{name} - Toàn bộ", trades, skipped, acfg["balance"])
+    report(f"{name} - Toàn bộ", trades, skipped)
     report_r(trades)
     cut = last - timedelta(days=365)
     report(f"{name} - 12 tháng gần nhất", [t for t in trades if t["date"] > cut],
-           [s for s in skipped if s[0] > cut], acfg["balance"])
+           [s for s in skipped if s[0] > cut])
     return trades
 
 
@@ -226,7 +225,7 @@ def main():
     if all_trades:
         # sụt gộp tính theo thứ tự đóng lệnh (chỉ lãi/lỗ đã chốt, không gồm lỗ tạm thời)
         report("GỘP các mã trên cùng tài khoản", sorted(all_trades, key=lambda t: t["exit_time"]),
-               [], cfg["balance"])
+               [])
         report_r(all_trades)
         with (ROOT / "backtest_trades.csv").open("w", newline="", encoding="utf-8-sig") as f:
             writer = csv.DictWriter(f, list(all_trades[0]))
