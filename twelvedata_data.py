@@ -38,7 +38,9 @@ def _get(endpoint, params):
     key = _api_key()
     if not key:
         raise RuntimeError("Thiếu TWELVEDATA_API_KEY trong file .env")
-    resp = requests.get(f"{BASE_URL}/{endpoint}", params={**params, "apikey": key}, timeout=_TIMEOUT)
+    # key đi qua header, không nằm trong URL: lỗi HTTP và log không làm lộ key
+    resp = requests.get(f"{BASE_URL}/{endpoint}", params=params,
+                        headers={"Authorization": f"apikey {key}"}, timeout=_TIMEOUT)
     today = datetime.now(VN).date().isoformat()
     if _daily_calls["date"] != today:
         _daily_calls.update(date=today, count=0)

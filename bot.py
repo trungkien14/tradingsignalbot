@@ -85,6 +85,10 @@ class Bot(discord.Client):
         self.h1_hour = {}
         self.h1_cache = {}
         self.pre_alerted = {}
+        self.tp_sl_checked = {}
+        self.backup_id = os.getenv("DISCORD_BACKUP_CHANNEL_ID")  # trống = không sao lưu
+        self.backup_ready = False  # chỉ bật sau khi khôi phục xong, tránh đè bản cũ
+        self.backed_up = None
         self.auto_news = []
         self.news_fetched_day = None
         default_poll = 300 if cfg.get("data_source", "mt5") == "twelvedata" else 15
@@ -168,6 +172,50 @@ class Bot(discord.Client):
         except Exception:
             log.exception("Lỗi trong vòng lặp, thử lại ở chu kỳ sau")
 
+    async def backup_channel(self):
+        cid = int(self.backup_id)
+        return self.get_channel(cid) or await self.fetch_channel(cid)
+
+    async def restore(self):
+        """Tải state.json, signals.csv mới nhất từ kênh sao lưu nếu máy chưa có (Render vừa restart)."""
+        if not self.backup_id:
+            return
+        try:
+            channel = await self.backup_channel()
+            missing = {p.name: p for p in (STATE, CSV_FILE) if not p.exists()}
+            async for msg in channel.history(limit=50):  # mới nhất trước
+                if msg.author.id != self.user.id:
+                    continue
+                for att in msg.attachments:
+                    path = missing.pop(att.filename, None)
+                    if path:
+                        tmp = path.with_suffix(".tmp")
+                        tmp.write_bytes(await att.read())
+                        os.replace(tmp, path)
+            self.state = load_state()
+            self.backup_ready = True
+        except Exception:
+            log.exception("Không khôi phục được bản sao lưu")
+            await self.say("⚠️ Không khôi phục được bản sao lưu; tạm ngừng sao lưu để không đè bản cũ. "
+                           "Kiểm tra quyền kênh rồi restart.")
+
+    async def backup(self):
+        """Gửi state.json, signals.csv lên kênh sao lưu khi nội dung thay đổi."""
+        if not self.backup_ready:
+            return
+        try:
+            files = [p for p in (STATE, CSV_FILE) if p.exists()]
+            data = [p.read_bytes() for p in files]
+            if not files or data == self.backed_up:
+                return
+            channel = await self.backup_channel()
+            await channel.send("💾 Sao lưu", files=[discord.File(p) for p in files], silent=True)
+            self.backed_up = data
+            self.problems.pop("BACKUP", None)
+        except Exception:
+            log.warning("Sao lưu thất bại, thử lại ở chu kỳ sau", exc_info=True)
+            await self.alert("BACKUP", "Sao lưu lên Discord thất bại. Kiểm tra quyền kênh sao lưu.")
+
     async def recover_today_state(self):
         """Nếu Render vừa restart mất state.json, đọc lại lịch sử kênh hôm nay để tránh gửi trùng."""
         today = datetime.now(VN).date()
@@ -206,6 +254,7 @@ class Bot(discord.Client):
     @loop_step.before_loop
     async def wait_login(self):
         await self.wait_until_ready()
+        await self.restore()
         await self.recover_today_state()
         self.refresh_news(datetime.now(VN))
         names = ", ".join(self.cfg["assets"])
@@ -257,7 +306,16 @@ class Bot(discord.Client):
             return await self.alert("SYSTEM", msg)
         await self.alert("SYSTEM", None)
         for name in self.cfg["assets"]:
-            await self.step_asset(name, self.effective_cfg(asset_cfg(self.cfg, name)), now)
+            problem = None
+            try:
+                await self.step_asset(name, self.effective_cfg(asset_cfg(self.cfg, name)), now)
+            except Exception as exc:
+                log.exception("[%s] Lỗi khi xử lý, thử lại ở chu kỳ sau", name)
+                # chỉ gửi tên lỗi: nội dung lỗi HTTP chứa URL kèm API key
+                problem = f"Lỗi khi xử lý ({type(exc).__name__}), thử lại ở chu kỳ sau. Xem log."
+            # khóa riêng để không đè cảnh báo giá cũ của cùng mã
+            await self.alert(f"{name} API", problem)
+            await self.backup()  # sau từng mã để thu hẹp khoảng mất dữ liệu
 
     async def maybe_pre_alert(self, name, acfg, now, rng=None):
         if now.minute < 50:
@@ -291,9 +349,9 @@ class Bot(discord.Client):
             if errors:
                 return await self.alert(name, "Không phát tín hiệu: " + "; ".join(errors))
             self.infos[name] = info
-        # 3) Ghi kết quả (lý thuyết) của tín hiệu đã hết giờ
-        if trade and trade.get("reminded"):
-            await self.resolve(name, acfg, trade)
+        # 3) Ghi kết quả (lý thuyết): chạm TP/SL hoặc đã hết giờ
+        if trade:
+            await self.resolve(name, acfg, trade, now)
         if not acfg.get("trade_weekends", False) and now.weekday() >= 5:
             return await self.alert(name, None)
         # 4) Dữ liệu cũ (chỉ kiểm tra trong giờ giao dịch)
@@ -343,7 +401,8 @@ class Bot(discord.Client):
                 return
             new, reason = make_trade(direction, tick.ask if direction == "BUY" else tick.bid, *rng, acfg)
         else:
-            h1 = self.data.closed_h1(acfg, now - timedelta(days=14), now)
+            # EMA200 cần lịch sử dài để khớp backtest; 60 ngày vẫn chỉ tốn 1 lượt API
+            h1 = self.data.closed_h1(acfg, now - timedelta(days=60), now)
             self.h1_hour[name] = now.hour
             self.h1_cache[name] = h1
             if len(h1) < 205:
@@ -388,13 +447,17 @@ class Bot(discord.Client):
         if not self.write_row(new):
             await self.say("⚠️ Không ghi được signals.csv. Hãy đóng Excel.")
 
-    async def resolve(self, name, acfg, trade):
+    async def resolve(self, name, acfg, trade, now):
         """TP/SL/TIME tính từ nến M1; không phải kết quả lệnh thật của bạn."""
         end = trade_exit_time(trade, acfg)
         sent = datetime.fromisoformat(trade["sent"])
-        result = simulate(trade, self.data.bars(acfg, self.data.M1, sent, end))
-        if result is None:
-            return  # chưa có nến M1, thử lại vòng sau
+        hour = (now.date(), now.hour)
+        if now < end and self.tp_sl_checked.get(name) == hour:
+            return  # trước giờ thoát chỉ dò TP/SL mỗi giờ một lần để tiết kiệm lượt API
+        result = simulate(trade, self.data.bars(acfg, self.data.M1, sent, min(now, end)))
+        self.tp_sl_checked[name] = hour
+        if result is None or (result[0] == "TIME" and now < end):
+            return  # chưa có nến M1 hoặc lệnh còn đang chạy
         kind, price, when = result
         money = pnl(trade, price, acfg["lot"] * self.infos[name]["contract_size"])
         row = {**trade, "result": kind, "exit_price": round(price, 2),

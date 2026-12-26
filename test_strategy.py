@@ -1,7 +1,10 @@
+import asyncio
 import os
+import tempfile
 import unittest
 from datetime import date, datetime
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import bot
 import news_feed
@@ -74,8 +77,11 @@ class StrategyTest(unittest.TestCase):
             ]},
         })()
         with patch.dict(os.environ, {"TWELVEDATA_API_KEY": "test_key"}), \
-             patch("twelvedata_data.requests.get", return_value=fake_resp):
+             patch("twelvedata_data.requests.get", return_value=fake_resp) as fake_get:
             out = twelvedata_data.bars(td_cfg, twelvedata_data.H1, at(DAY, "08:00"), at(DAY, "12:00"))
+        sent = fake_get.call_args.kwargs
+        self.assertNotIn("apikey", sent["params"])
+        self.assertEqual(sent["headers"]["Authorization"], "apikey test_key")
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]["t"].hour, 8)  # 01:00 UTC == 08:00 VN
         self.assertEqual(out[0]["spread"], 0.51)
@@ -100,6 +106,61 @@ class StrategyTest(unittest.TestCase):
         ])
         self.assertIn("GOLDmicro", summary)
         self.assertIn("+1.00 $", summary)
+
+    def test_one_asset_error_does_not_stop_others(self):
+        fake = MagicMock()
+        fake.cfg = {"assets": {"A": {}, "B": {}}}
+        fake.maybe_weekly_report, fake.alert = AsyncMock(), AsyncMock()
+        fake.backup = AsyncMock()
+        fake.step_asset = AsyncMock(side_effect=[RuntimeError("url?apikey=SECRET"), None])
+        with self.assertLogs("bot", "ERROR"):
+            asyncio.run(bot.Bot.step(fake, datetime.now(VN)))
+        self.assertEqual(fake.step_asset.await_count, 2)
+        self.assertIn("RuntimeError", str(fake.alert.await_args_list))
+        self.assertNotIn("SECRET", str(fake.alert.await_args_list))
+
+    def test_resolve_before_exit_only_on_tp_or_sl(self):
+        trade = {"direction": "BUY", "entry": 106, "sl": 95, "tp": 128, "date": DAY.isoformat(),
+                 "sent": at(DAY, "14:00").isoformat()}
+        fake = MagicMock()
+        fake.tp_sl_checked, fake.infos = {}, {"A": {"contract_size": 1}}
+        fake.say = AsyncMock()
+        acfg = {"exit_mode": "72h", "lot": 0.1}
+        with patch("bot.save_state"):  # không ghi đè state.json thật
+            fake.data.bars.return_value = [bar(15, 106, 110, 100, 108)]
+            asyncio.run(bot.Bot.resolve(fake, "A", acfg, trade, at(DAY, "16:00")))
+            fake.write_row.assert_not_called()
+            fake.data.bars.return_value = [bar(16, 108, 130, 107, 129)]
+            asyncio.run(bot.Bot.resolve(fake, "A", acfg, trade, at(DAY, "17:00")))
+        self.assertEqual(fake.write_row.call_args.args[0]["result"], "TP")
+
+    def test_restore_takes_newest_backup(self):
+        def msg(data):
+            att = MagicMock(filename="state.json")
+            att.read = AsyncMock(return_value=data)
+            return MagicMock(author=MagicMock(id=1), attachments=[att])
+
+        async def history(limit):
+            for m in (msg(b'{"assets": {"A": {}}}'), msg(b'{"assets": {}}')):
+                yield m
+
+        fake = MagicMock(backup_id="1", backup_ready=False)
+        fake.user.id = 1
+        fake.backup_channel = AsyncMock(return_value=MagicMock(history=history))
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch("bot.STATE", Path(tmp) / "state.json"), patch("bot.CSV_FILE", Path(tmp) / "signals.csv"):
+            asyncio.run(bot.Bot.restore(fake))
+        self.assertIn("A", fake.state["assets"])
+        self.assertTrue(fake.backup_ready)
+
+    def test_failed_restore_keeps_backup_off(self):
+        fake = MagicMock(backup_id="1", backup_ready=False)
+        fake.backup_channel = AsyncMock(side_effect=RuntimeError("no access"))
+        fake.say = AsyncMock()
+        with self.assertLogs("bot", "ERROR"):
+            asyncio.run(bot.Bot.restore(fake))
+        self.assertFalse(fake.backup_ready)
+        fake.say.assert_awaited_once()
 
 
 if __name__ == "__main__":
