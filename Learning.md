@@ -17,7 +17,7 @@
 ## (4) Đánh giá chiến lược & chống overfitting
 - Đo lường đúng lợi thế: `R-multiple expectancy`, `Profit Factor (PF)`, `Recovery Factor (PnL / Max DD)`, `lot cố định vs risk % cố định`
 - Chi phí thực tế: `spread`, `slippage`, `swap_per_night` (phí qua đêm có thể đảo chiều lợi nhuận), `Max Slippage / Entry Zone` (bảo toàn R:R tối thiểu khi vào trễ)
-- Chống overfitting: `parameter sensitivity (plateau vs spike)`, `semi-annual / walk-forward stability`, `live-backtest parity (lịch sử nến đồng nhất)`
+- Chống overfitting: `parameter sensitivity (plateau vs spike)`, `semi-annual / walk-forward stability`, `live-backtest parity (lịch sử nến đồng nhất)`, `t-stat / p-value của Mean R`, `Bootstrap resampling & độ tập trung Top 5% lệnh thắng`
 
 ## Câu hỏi (phân loại theo chủ đề)
 
@@ -55,3 +55,4 @@ Trạng thái cảnh báo
 - Làm sao phân biệt bộ tham số nằm trên vùng ổn định (plateau) với một điểm tối ưu ăn may (spike)?
 - Tại sao logic lấy nến ở bot live phải khớp độ dài lịch sử với backtest khi bật bộ lọc EMA/ADX?
 - Khi giá chạy trễ lúc vào tay, giữ R:R tối thiểu thế nào để không phá vỡ kỳ vọng dương của chiến lược?
+- Vì sao một chiến lược có tổng R dương trên cao nguyên tham số vẫn có thể có `p-value > 0.10` hoặc đảo chiều âm khi bỏ Top 5% lệnh thắng lớn nhất?

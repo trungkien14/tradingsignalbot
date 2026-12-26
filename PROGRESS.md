@@ -11,7 +11,7 @@
 
 ### A. Nợ KIỂM CHỨNG (làm trước khi thêm tính năng)
 - [A13] Bot trên host: kiểm `/status`, sau đó restart xem có giữ được trạng thái không, và host có tự ngủ không. | bạn báo đã chạy, chưa có kết quả kiểm | `bot.py`, host | CAO
-- [B6] Theo dõi tín hiệu trên demo (forward test) cho bộ tham số mới (`GOLDmicro` `ema50_200`, `ETHUSD` `donchian_lookback=120, min_adx=25`) và ghi giá khớp tay để đo trượt giá thực tế. | tránh overfit dữ liệu quá khứ & kiểm tra `entry_slippage` | `config.json`, `signals.csv` | TB
+- [B6] Theo dõi tín hiệu trên demo (forward test) cho bộ tham số mới (`GOLDmicro` `ema50_200`, `ETHUSD` `donchian_lookback=120, min_adx=25`, `BTCUSD` `donchian_lookback=72, min_adx=0, rr=2.5, sl_atr_mult=3.5`, `SOLUSD` `donchian_lookback=168, min_adx=20, rr=2.5, sl_atr_mult=4.0`) và ghi giá khớp tay để đo trượt giá thực tế (giữ lot nhỏ `0.01` BTC, `1` SOL do edge thống kê còn mỏng: `p > 0.10`, phụ thuộc top 5% lệnh thắng); đồng thời thay `min_spread`/`entry_slippage` (0.3) và `swap_per_night` (-0.05) của `SOLUSD` bằng số thật từ XM. | tránh overfit dữ liệu quá khứ & kiểm tra chi phí thực tế | `config.json`, `signals.csv` | TB
 
 - [A14] `/news` mới: chỉ tin sắp tới, chú thích m/m q/q y/y, trả lời công khai. Chạy `bot.py --check`, deploy lên host rồi gõ `/news`. | code đã sửa 26/12, chưa chạy | `bot.py` `cmd_news` | TB
 
@@ -20,7 +20,7 @@
 - [A16] Tin tín hiệu đã bỏ Ký quỹ, Spread: chạy `bot.py --check`, deploy, xem tín hiệu kế tiếp. | chưa chạy | `bot.py` `step_asset` | TB
 
 ### B. Tính năng/cải tiến CHƯA LÀM (chỉ làm khi bạn yêu cầu, từng cái một)
-- [A17] `SOLUSD` đã thêm (`enabled: true`), CHƯA deploy trước khi chạy `backtest.py`: cần dương sau chi phí ở cả 3 năm, không đạt thì `enabled: false`. `min_spread`/`entry_slippage` 0.3, swap -0.05 là SỐ GIẢ ĐỊNH, thay bằng số XM. Theo dõi quota Twelve Data (8 lượt/phút, 800/ngày). | chưa chạy | `config.json` | CAO
+- Chưa có.
 
 ### C. Quyết định hành vi đang mở
 - Chưa có.
@@ -53,8 +53,10 @@
 - 26/12: bỏ dòng Ký quỹ, Spread khỏi tin tín hiệu; chưa chạy (A16).
 
 - 26/12: thêm `SOLUSD` (`donchian_trend72`) vào `config.json`, README; chưa chạy (A17).
+- 26/12 (đã kiểm chứng): backtest, quét tham số & kiểm định chống overfit (walk-forward theo năm/nửa năm, plateau, Bootstrap 5.000 lần) cho `SOLUSD` và `BTCUSD`; thêm `sl_atr_mult` vào `strategy.py`, nâng cấp `BTCUSD` (`enabled: true`, `donchian_trend72`, `LB=72, ADX=0, RR=2.5, SL=3.5` -> `+18.2R`, `+88.88 $`, dương cả 3 năm) & `SOLUSD` (`LB=168, ADX=20, RR=2.5, SL=4.0` -> `+19.5R`, `+158.83 $`); `unittest` 22/22 pass, push `6326fce` lên `master`.
 
 ## 3. ĐÃ ĐÓNG
+- [A17] 26/12 (đã kiểm chứng): hoàn tất backtest & nâng cấp `SOLUSD` sang `LB=168, ADX=20, RR=2.5, SL=4.0` (`+19.5R`, `+158.83 $` / 3 năm; chi phí XM thật chuyển sang theo dõi ở [B6]).
 - [B5] 26/12 (đã kiểm chứng): điền `swap_per_night` thật từ MT5 XM (`BTCUSD`: `-19.64 / -13.09`, `ETHUSD`: `-0.65 / -0.43`) và tắt `BTCUSD` (`enabled: false`), thêm lọc `ema50_200` cho `GOLDmicro` và `donchian_lookback=120, min_adx=25` cho `ETHUSD`.
 - [B3] 26/12 (đã kiểm chứng): 1252 lệnh, +3.3R (TB +0.003R), sụt 42.9R, chưa tính swap. Không nhóm mã/chiều nào dương cả 2024, 2025 và 2026 -> chưa lọc, chưa có lợi thế được chứng minh.
 - [B2] 26/12 (đã kiểm chứng): dữ liệu 27/12/2023-25/12/2026, chờ 429 hoạt động.

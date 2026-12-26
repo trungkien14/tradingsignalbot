@@ -1,13 +1,13 @@
 # CONTEXT — Trading Signal Bot (Python + Discord)
 
 ## Mục tiêu
-Bot Discord CHỈ gửi tín hiệu (vàng, BTC, ETH), không đặt lệnh. Người dùng tự quyết định vào lệnh; kết quả TP/SL/TIME là lý thuyết.
+Bot Discord CHỈ gửi tín hiệu (vàng, BTC, ETH, SOL), không đặt lệnh. Người dùng tự quyết định vào lệnh; kết quả TP/SL/TIME là lý thuyết.
 
 ## Quyết định kiến trúc
 - Chỉ đọc MT5: mọi lời gọi MT5 nằm trong `mt5_data.py`; test cấm hàm đặt lệnh.
 - `strategy.py` thuần (không MT5, không Discord), dùng chung cho bot live và backtest để hai bên không lệch logic.
 - Hai nguồn dữ liệu cùng một bộ hàm (`connected`, `verify`, `bars`, `closed_h1`, `tick`, `tick_age`, `margin`); chọn bằng `data_source` trong `config.json` (`mt5` hoặc `twelvedata`).
-- Cấu hình theo mã: khối `assets` trong `config.json` ghi đè giá trị chung (`asset_cfg`); hỗ trợ bật/tắt bằng `enabled` (`true`/`false`). Mỗi mã chọn `strategy`: `asian_range` (hỗ trợ `trend_filter`: `ema50_200` / `ema200`, live tải 60 ngày nến H1 để khớp backtest), `rsi_pullback`, `donchian_trend72` (hỗ trợ `donchian_lookback`, `min_adx` theo ADX14 Wilder).
+- Cấu hình theo mã: khối `assets` trong `config.json` ghi đè giá trị chung (`asset_cfg`); hỗ trợ bật/tắt bằng `enabled` (`true`/`false`). Mỗi mã chọn `strategy`: `asian_range` (hỗ trợ `trend_filter`: `ema50_200` / `ema200`, live tải 60 ngày nến H1 để khớp backtest), `rsi_pullback`, `donchian_trend72` (hỗ trợ `donchian_lookback`, `min_adx` theo ADX14 Wilder, `sl_atr_mult` và `rr` riêng theo mã).
 - Mọi giờ đổi sang giờ VN ngay khi đọc; quy tắc giờ server cấu hình bằng `server_time`.
 - Lời gọi chặn (HTTP, MT5) chạy ngoài event loop trên đúng 1 luồng phụ, để thư viện MT5 và cache/bộ đếm Twelve Data không bị gọi song song.
 - Trạng thái ở `state.json` (ghi nguyên tử) để khởi động lại không phát trùng.
