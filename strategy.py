@@ -272,10 +272,11 @@ def check_signal_at(bars, idx, ind, cfg):
                 return None
         hi = max(x["h"] for x in bars[idx - lookback:idx])
         lo = min(x["l"] for x in bars[idx - lookback:idx])
+        sl_mult = cfg.get("sl_atr_mult", 2.5)
         if b["c"] > hi and ema50 > ema200 and b["c"] > ema50:
-            return "BUY", 2.5, atr
+            return "BUY", sl_mult, atr
         if b["c"] < lo and ema50 < ema200 and b["c"] < ema50:
-            return "SELL", 2.5, atr
+            return "SELL", sl_mult, atr
     return None
 
 

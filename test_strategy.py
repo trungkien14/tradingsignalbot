@@ -210,7 +210,10 @@ class StrategyTest(unittest.TestCase):
         self.assertFalse(trend_ok("SELL", bars, len(bars) - 1, ind, "ema50_200"))
 
         cfg_ok = {"strategy": "donchian_trend72", "donchian_lookback": 120, "min_adx": 25}
-        self.assertEqual(check_signal_at(bars, len(bars) - 1, ind, cfg_ok)[0], "BUY")
+        sig_default = check_signal_at(bars, len(bars) - 1, ind, cfg_ok)
+        self.assertEqual(sig_default[:2], ("BUY", 2.5))
+        sig_custom = check_signal_at(bars, len(bars) - 1, ind, {**cfg_ok, "sl_atr_mult": 4.0})
+        self.assertEqual(sig_custom[:2], ("BUY", 4.0))
         cfg_strict_adx = {"strategy": "donchian_trend72", "donchian_lookback": 120, "min_adx": 101}
         self.assertIsNone(check_signal_at(bars, len(bars) - 1, ind, cfg_strict_adx))
 
