@@ -22,7 +22,7 @@ import news_feed
 from strategy import (HOUR, ROOT, VN, asset_cfg, at, check_signal_at, compute_indicators,
                       exit_time, find_breakout, get_range, load_config, make_rr_trade,
                       make_trade, news_day, news_time, pnl, pre_alert_reason, simulate,
-                      trade_exit_time, trend_ok)
+                      trade_exit_time, trend_ok, valid_entry_limit)
 
 STATE, CSV_FILE = ROOT / "state.json", ROOT / "signals.csv"
 FIELDS = ["date", "time", "symbol", "direction", "entry", "sl", "tp", "lot", "risk", "reward",
@@ -66,20 +66,34 @@ def read_csv_rows():
         return list(csv.DictReader(f))
 
 
+def _format_stats(label, items):
+    pnls = [float(x.get("pnl") or 0) for x in items]
+    r_vals = [float(x["pnl"]) / float(x["risk"]) for x in items if float(x.get("risk") or 0) > 0]
+    wins = sum(p > 0 for p in pnls)
+    gross_win = sum(p for p in pnls if p > 0)
+    gross_loss = abs(sum(p for p in pnls if p < 0))
+    pf = f"{gross_win / gross_loss:.2f}" if gross_loss > 0 else ("∞" if gross_win > 0 else "0.00")
+    equity = peak = max_dd = 0.0
+    for p in pnls:
+        equity += p
+        peak = max(peak, equity)
+        max_dd = max(max_dd, peak - equity)
+    counts = dict(Counter(x["result"] for x in items))
+    r_txt = f" | `{sum(r_vals):+.1f}R`" if r_vals else ""
+    return (f"**{label}**: {len(items)} lệnh | thắng {wins / len(items) * 100:.1f}% | "
+            f"{counts} | lãi ròng `{sum(pnls):+.2f} $`{r_txt} | PF `{pf}` | Max DD `{max_dd:.2f} $`")
+
+
 def summarize_rows(rows):
     closed = [r for r in rows if r.get("result") in ("TP", "SL", "TIME")]
     if not closed:
         return "Chưa có lệnh nào đã kết thúc trong signals.csv."
-    lines = []
     by_sym = {}
     for r in closed:
         by_sym.setdefault(r.get("symbol", "?"), []).append(r)
-    for sym, items in by_sym.items():
-        pnls = [float(x.get("pnl") or 0) for x in items]
-        wins = sum(p > 0 for p in pnls)
-        counts = dict(Counter(x["result"] for x in items))
-        lines.append(f"**{sym}**: {len(items)} lệnh | thắng {wins / len(items) * 100:.1f}% | "
-                     f"{counts} | lãi ròng `{sum(pnls):+.2f} $`")
+    lines = [_format_stats(sym, items) for sym, items in by_sym.items()]
+    if len(by_sym) > 1:
+        lines.append(_format_stats("TỔNG GỘP", closed))
     return "\n".join(lines)
 
 
@@ -101,6 +115,8 @@ class Bot(discord.Client):
         self.auto_news = []
         self.news_fetched_day = None
         self.news_retry_at = None
+        self.news_failures = 0
+        self.api_warned_day = None
         default_poll = 300 if cfg.get("data_source", "mt5") == "twelvedata" else 15
         self.loop_step.change_interval(seconds=cfg.get("poll_seconds", default_poll))
         self._register_commands()
@@ -261,11 +277,16 @@ class Bot(discord.Client):
         try:
             self.auto_news = await run_io(news_feed.fetch_usd_high_impact)
             self.news_fetched_day = today
+            self.news_failures = 0
+            await self.alert("NEWS", None)
             log.info("Đã tải %d tin USD mạnh tuần này", len(self.auto_news))
         except Exception:
             # không thử lại mỗi chu kỳ để feed khỏi chặn; tin đã tải trước đó vẫn giữ
+            self.news_failures = getattr(self, "news_failures", 0) + 1
             self.news_retry_at = now + timedelta(minutes=30)
             log.warning("Không tải được lịch tin tự động, thử lại sau 30 phút", exc_info=True)
+            if self.news_failures >= 3:
+                await self.alert("NEWS", f"Tải lịch tin USD thất bại {self.news_failures} lần liên tiếp. Đang giữ lịch tin cũ.")
 
     @loop_step.before_loop
     async def wait_login(self):
@@ -312,9 +333,19 @@ class Bot(discord.Client):
         self.state["last_weekly_report"] = week_key
         save_state(self.state)
 
+    async def check_health(self, now):
+        if hasattr(self.data, "daily_api_calls"):
+            calls = self.data.daily_api_calls()
+            limit = 800
+            today = now.date().isoformat()
+            if calls >= int(limit * 0.85) and self.api_warned_day != today:
+                self.api_warned_day = today
+                await self.say(f"⚠️ [API] Twelve Data đã dùng `{calls} / {limit}` lượt hôm nay (gần chạm giới hạn ngày).")
+
     async def step(self, now):
         await self.refresh_news(now)
         await self.maybe_weekly_report(now)
+        await self.check_health(now)
         if not await run_io(self.data.connected):
             msg = ("Mất kết nối Twelve Data API (kiểm tra TWELVEDATA_API_KEY)."
                    if self.cfg.get("data_source", "mt5") == "twelvedata"
@@ -470,8 +501,13 @@ class Bot(discord.Client):
                    margin=None if margin is None else round(margin, 2),
                    spread=round(tick.ask - tick.bid, 2), result="OPEN", sent=now.isoformat())
         margin_text = "không đọc được" if margin is None else f"{margin:.2f} $"
+        min_rr = acfg.get("min_entry_rr", 1.0)
+        limit_op = "<=" if direction == "BUY" else ">="
+        limit_price = valid_entry_limit(new, min_rr)
         await self.say(
-            f"🔔 **{direction} {name}**\nEntry: {new['entry']}\nSL: {new['sl']}\n"
+            f"🔔 **{direction} {name}**\nEntry: {new['entry']}\n"
+            f"Vùng vào hợp lệ: {limit_op} {limit_price} (R:R >= {min_rr:.1f})\n"
+            f"SL: {new['sl']}\n"
             f"TP: {new['tp']}\nLot tham khảo: {acfg['lot']}\nRủi ro: {new['risk']} $ | Lãi: {new['reward']} $\n"
             f"Ký quỹ tham khảo: {margin_text}\nSpread: {new['spread']} $\n"
             f"Lúc: {now:%H:%M %d/%m/%Y} (giờ VN)\nBạn tự quyết định có vào lệnh hay không.")

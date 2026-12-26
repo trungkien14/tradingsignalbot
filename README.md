@@ -8,7 +8,7 @@
 | BTCUSD *(đang tắt)* | `rsi_pullback`: RSI(6) hồi lại theo xu hướng EMA50/200 (`enabled: false`) | 3 x ATR(14) | 72 giờ | chạy |
 | ETHUSD | `donchian_trend72`: phá đỉnh/đáy 120 nến H1 theo xu hướng, `ADX(14) >= 25` | 2.5 x ATR(14) | 72 giờ | chạy |
 
-TP = `rr` x khoảng SL (đang là 1.5). Mỗi mã tối đa một tín hiệu mỗi ngày, và không phát mới khi lệnh cũ còn mở.
+TP = `rr` x khoảng SL (đang là 1.5). Mỗi mã tối đa một tín hiệu mỗi ngày, và không phát mới khi lệnh cũ còn mở. Tin nhắn tín hiệu kèm **Vùng vào hợp lệ** (mặc định giữ `R:R >= 1.0`, chỉnh bằng `min_entry_rr`) để tránh đuổi giá khi mở app trễ.
 
 Nguồn giá chọn bằng `data_source`: `twelvedata` (đang dùng, cần `TWELVEDATA_API_KEY`) hoặc `mt5` (chỉ Windows, chỉ đọc).
 
@@ -44,7 +44,7 @@ Nguồn giá chọn bằng `data_source`: `twelvedata` (đang dùng, cần `TWEL
 7. **Backtest**: `.venv\Scripts\python backtest.py` (hoặc thêm `--mt5` để dùng trực tiếp dữ liệu & spread từ MT5)
 8. **Chạy bot**: `.venv\Scripts\python bot.py` (dừng bằng Ctrl+C).
    Máy phải bật, không Sleep; dùng `mt5` thì MT5 phải mở.
-   Lệnh Discord: `/status`, `/report`, `/news`, `/export`.
+   Lệnh Discord: `/status`, `/report` (gồm tỉ lệ thắng, lãi ròng `$`, tổng R, Profit Factor, Max DD), `/news`, `/export`. Bot tự gửi tổng kết tuần vào tối Chủ Nhật và cảnh báo khi Twelve Data gần hết quota ngày hoặc lịch tin lỗi 3 lần liên tiếp.
 
 ## config.json (giờ Việt Nam)
 

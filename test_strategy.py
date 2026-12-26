@@ -12,7 +12,8 @@ import news_feed
 import twelvedata_data
 from strategy import (ROOT, VN, adx_series, asset_cfg, at, check_signal_at,
                       compute_indicators, find_breakout, get_range, load_config,
-                      make_trade, pre_alert_reason, simulate, to_vn, trend_ok)
+                      make_trade, pre_alert_reason, simulate, to_vn, trend_ok,
+                      valid_entry_limit)
 
 DAY = date(2026, 3, 2)
 CFG = {"max_sl_distance": 20, "early_close": {}, "rr": 1.5}
@@ -112,7 +113,7 @@ class StrategyTest(unittest.TestCase):
     def test_one_asset_error_does_not_stop_others(self):
         fake = MagicMock()
         fake.cfg = {"assets": {"A": {}, "B": {}}}
-        fake.maybe_weekly_report, fake.alert = AsyncMock(), AsyncMock()
+        fake.maybe_weekly_report, fake.alert, fake.check_health = AsyncMock(), AsyncMock(), AsyncMock()
         fake.backup = AsyncMock()
         fake.refresh_news = AsyncMock()
         fake.step_asset = AsyncMock(side_effect=[RuntimeError("url?apikey=SECRET"), None])
@@ -123,7 +124,7 @@ class StrategyTest(unittest.TestCase):
         self.assertNotIn("SECRET", str(fake.alert.await_args_list))
 
     def test_news_retry_after_failure(self):
-        fake = MagicMock(auto_news=[], news_fetched_day=None, news_retry_at=None)
+        fake = MagicMock(auto_news=[], news_fetched_day=None, news_retry_at=None, news_failures=0, alert=AsyncMock())
         start = at(DAY, "09:00")
         with patch("bot.news_feed.fetch_usd_high_impact", side_effect=[OSError("down"), []]) as fetch:
             with self.assertLogs("bot", "WARNING"):
@@ -216,12 +217,45 @@ class StrategyTest(unittest.TestCase):
     def test_disabled_asset_skipped_in_bot_step(self):
         fake = MagicMock()
         fake.cfg = {"assets": {"A": {"enabled": False}, "B": {"enabled": True}}}
-        fake.maybe_weekly_report, fake.alert, fake.backup, fake.refresh_news = AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock()
+        fake.maybe_weekly_report, fake.alert, fake.backup, fake.refresh_news, fake.check_health = (
+            AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock())
         fake.effective_cfg = lambda c: c
         fake.step_asset = AsyncMock()
         asyncio.run(bot.Bot.step(fake, datetime.now(VN)))
         self.assertEqual(fake.step_asset.await_count, 1)
         self.assertEqual(fake.step_asset.await_args.args[0], "B")
+
+    def test_report_metrics_and_health_alerts(self):
+        summary = bot.summarize_rows([
+            {"symbol": "GOLDmicro", "result": "TP", "pnl": "6.0", "risk": "4.0"},
+            {"symbol": "GOLDmicro", "result": "SL", "pnl": "-4.0", "risk": "4.0"},
+            {"symbol": "ETHUSD", "result": "TP", "pnl": "3.0", "risk": "2.0"},
+        ])
+        self.assertIn("PF `1.50`", summary)
+        self.assertIn("+2.0R", summary)
+        self.assertIn("Max DD `4.00 $`", summary)
+        self.assertIn("TỔNG GỘP", summary)
+
+        fake = MagicMock(auto_news=[], news_fetched_day=None, news_retry_at=None, news_failures=0,
+                         api_warned_day=None, alert=AsyncMock(), say=AsyncMock())
+        fake.data.daily_api_calls.return_value = 700
+        asyncio.run(bot.Bot.check_health(fake, at(DAY, "10:00")))
+        asyncio.run(bot.Bot.check_health(fake, at(DAY, "11:00")))
+        fake.say.assert_awaited_once()  # chỉ cảnh báo 1 lần/ngày
+
+        with patch("bot.news_feed.fetch_usd_high_impact", side_effect=[OSError("1"), OSError("2"), OSError("3"), []]):
+            with self.assertLogs("bot", "WARNING"):
+                for i in range(3):
+                    asyncio.run(bot.Bot.refresh_news(fake, at(DAY, "09:00") + timedelta(minutes=30 * i)))
+            self.assertEqual(fake.alert.await_count, 1)
+            self.assertEqual(fake.alert.await_args.args[0], "NEWS")
+            asyncio.run(bot.Bot.refresh_news(fake, at(DAY, "11:00")))
+        self.assertEqual(fake.news_failures, 0)
+        self.assertEqual(fake.alert.await_args.args, ("NEWS", None))
+
+    def test_valid_entry_limit(self):
+        self.assertEqual(valid_entry_limit({"direction": "BUY", "entry": 4500.0, "sl": 4490.0, "tp": 4515.0}, 1.0), 4502.5)
+        self.assertEqual(valid_entry_limit({"direction": "SELL", "entry": 4500.0, "sl": 4510.0, "tp": 4485.0}, 1.0), 4497.5)
 
 
 if __name__ == "__main__":

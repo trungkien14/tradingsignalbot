@@ -148,6 +148,11 @@ def make_rr_trade(direction, entry, sl, cfg):
             "tp": round(entry + sign * rr * dist, 2)}, None
 
 
+def valid_entry_limit(trade, min_rr=1.0):
+    """Mức giá giới hạn còn giữ được R:R >= min_rr nếu vào lệnh trễ (trượt giá)."""
+    return round((trade["tp"] + min_rr * trade["sl"]) / (1.0 + min_rr), 2)
+
+
 def rsi_series(values, period=6):
     out = [None] * len(values)
     if len(values) <= period:

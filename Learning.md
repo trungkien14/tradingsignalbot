@@ -12,11 +12,11 @@
 ## (3) Logging, monitoring & debug
 - Dữ liệu cũ: `staleness check`, `event time`, `bucket time (giờ mở nến)`
 - Độ phủ dữ liệu: `silent truncation`, `API pagination`
-- Trạng thái cảnh báo: `unknown state`, `false recovery`
+- Trạng thái cảnh báo: `unknown state`, `false recovery`, `consecutive failure threshold` (ngưỡng lỗi liên tiếp mới báo), `quota alerting` (cảnh báo trước khi chạm trần ngày)
 
 ## (4) Đánh giá chiến lược & chống overfitting
-- Đo lường đúng lợi thế: `R-multiple expectancy`, `Recovery Factor (PnL / Max DD)`, `lot cố định vs risk % cố định`
-- Chi phí thực tế: `spread`, `slippage`, `swap_per_night` (phí qua đêm có thể đảo chiều lợi nhuận)
+- Đo lường đúng lợi thế: `R-multiple expectancy`, `Profit Factor (PF)`, `Recovery Factor (PnL / Max DD)`, `lot cố định vs risk % cố định`
+- Chi phí thực tế: `spread`, `slippage`, `swap_per_night` (phí qua đêm có thể đảo chiều lợi nhuận), `Max Slippage / Entry Zone` (bảo toàn R:R tối thiểu khi vào trễ)
 - Chống overfitting: `parameter sensitivity (plateau vs spike)`, `semi-annual / walk-forward stability`, `live-backtest parity (lịch sử nến đồng nhất)`
 
 ## Câu hỏi (phân loại theo chủ đề)
@@ -54,3 +54,4 @@ Trạng thái cảnh báo
 - Tại sao lãi USD dương nhưng tổng R vẫn có thể âm khi đánh lot cố định?
 - Làm sao phân biệt bộ tham số nằm trên vùng ổn định (plateau) với một điểm tối ưu ăn may (spike)?
 - Tại sao logic lấy nến ở bot live phải khớp độ dài lịch sử với backtest khi bật bộ lọc EMA/ADX?
+- Khi giá chạy trễ lúc vào tay, giữ R:R tối thiểu thế nào để không phá vỡ kỳ vọng dương của chiến lược?

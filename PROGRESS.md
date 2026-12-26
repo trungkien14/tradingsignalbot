@@ -36,6 +36,8 @@
 - 26/12: thêm báo cáo theo R vào backtest (chưa chạy).
 - 26/12 (đã kiểm chứng): lấy thông số MT5 (XM) để điền `swap_per_night` cho `BTCUSD`/`ETHUSD`; chạy lại backtest (Twelve Data) ra gộp 1252 lệnh +31.27 $ (-2.4R, Max DD 333.95 $), phát hiện `BTCUSD` lỗ sau swap (-27.15 $, DD 297.93 $).
 - 26/12 (đã kiểm chứng): chạy thử nghiệm & kiểm tra sensitivity/bán niên chống overfitting trên dữ liệu MT5 thật; cập nhật `strategy.py`, `bot.py`, `backtest.py`, `config.json`, `test_strategy.py` (`unittest` 20/20 pass; `backtest.py --mt5` đạt gộp 564 lệnh, +97.92 $, +40.7R, Max DD 42.28 $).
+- 26/12 (đã kiểm chứng): backtest `BTCUSD` intraday (đóng 23:00 VN, `nights=0`) trên 26.267 nến H1 MT5 thật (27/12/2023-25/12/2026) cho thấy `asian_range`, `rsi_pullback`, `donchian_trend72` đều không dương ổn định theo `$` qua cả 3 năm sau spread (30 $) + slippage (20 $) -> giữ `BTCUSD` tắt.
+- 26/12 (đã kiểm chứng): nâng cấp `/report` & tổng kết tuần (tổng R, PF, Max DD, tổng gộp), thêm cảnh báo sức khỏe bot (Twelve Data >= 85% quota ngày, lỗi `news_feed` >= 3 lần liên tiếp) và vùng giá vào lệnh hợp lệ (`valid_entry_limit`, mặc định `R:R >= 1.0`) trong tin nhắn tín hiệu (`unittest` 22/22 pass; `bot.py --check` đạt).
 
 ## 3. ĐÃ ĐÓNG
 - [B5] 26/12 (đã kiểm chứng): điền `swap_per_night` thật từ MT5 XM (`BTCUSD`: `-19.64 / -13.09`, `ETHUSD`: `-0.65 / -0.43`) và tắt `BTCUSD` (`enabled: false`), thêm lọc `ema50_200` cho `GOLDmicro` và `donchian_lookback=120, min_adx=25` cho `ETHUSD`.

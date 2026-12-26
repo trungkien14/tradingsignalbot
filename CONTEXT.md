@@ -17,8 +17,8 @@ Bot Discord CHỈ gửi tín hiệu (vàng, BTC, ETH), không đặt lệnh. Ng�
 - Có biến `PORT` thì mở HTTP health server (dùng khi chạy trên Render).
 
 ## Cấu trúc
-- `bot.py`: vòng lặp, lệnh `/status`, `/report`, `/news`, `/export`, cảnh báo, sao lưu, `--check`.
-- `strategy.py`: chiến lược, chỉ báo (`EMA`, `ATR`, `RSI`, `ADX`), lọc xu hướng, giờ, mô phỏng TP/SL, PnL.
+- `bot.py`: vòng lặp, lệnh `/status`, `/report` (lãi ròng, tổng R, PF, Max DD), `/news`, `/export`, báo cáo tuần tự động, cảnh báo giá/API/lỗi lịch tin (>= 3 lần), vùng vào lệnh hợp lệ (`min_entry_rr`), sao lưu, `--check`.
+- `strategy.py`: chiến lược, chỉ báo (`EMA`, `ATR`, `RSI`, `ADX`), lọc xu hướng, giờ, `valid_entry_limit`, mô phỏng TP/SL, PnL.
 - `mt5_data.py`, `twelvedata_data.py`: nguồn giá.
 - `news_feed.py`: lịch tin ForexFactory.
 - `backtest.py`: backtest H1, xuất `backtest_trades.csv`.
