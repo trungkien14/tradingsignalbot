@@ -34,7 +34,7 @@ Nguồn giá chọn bằng `data_source`: `twelvedata` (mặc định cho vàng,
    - Vào https://discord.com/developers/applications > New Application.
    - Mục Bot > Reset Token > sao chép token.
    - Mục OAuth2 > URL Generator: chọn scope `bot` và `applications.commands`, quyền `View Channels`, `Send Messages`,
-     `Attach Files`, `Read Message History`.
+     `Attach Files`, `Read Message History`, `Add Reactions`.
      Mở link vừa tạo để mời bot vào server của bạn.
    - Trong Discord: Settings > Advanced > bật Developer Mode. Chuột phải kênh > Copy Channel ID.
 6. **File .env**: chạy `notepad .env`, ghi mỗi biến một dòng dạng `TÊN=giá trị`:
@@ -46,7 +46,7 @@ Nguồn giá chọn bằng `data_source`: `twelvedata` (mặc định cho vàng,
 7. **Backtest**: `.venv\Scripts\python backtest.py` (hoặc thêm `--mt5` / `--twelvedata` / `--binance` để ép dùng một nguồn cho tất cả mã)
 8. **Chạy bot**: `.venv\Scripts\python bot.py` (dừng bằng Ctrl+C).
    Máy phải bật, không Sleep; dùng `mt5` thì MT5 phải mở.
-   Lệnh Discord: `/status`, `/report` (gồm tỉ lệ thắng, lãi ròng `$`, tổng R, Profit Factor, Max DD), `/news`, `/export`. Bot tự gửi tổng kết tuần vào tối Chủ Nhật và cảnh báo khi Twelve Data gần hết quota ngày hoặc lịch tin lỗi 3 lần liên tiếp.
+   Lệnh Discord: `/status`, `/report` (gồm tỉ lệ thắng, lãi ròng `$`, tổng R, Profit Factor, Max DD và mục `ĐÃ THEO (✅)`), `/news`, `/export`. React `✅`/`❌` dưới tin nhắn tín hiệu để báo cho bot biết có theo lệnh hay không. Bot tự gửi tổng kết tuần vào tối Chủ Nhật và cảnh báo khi Twelve Data gần hết quota ngày hoặc lịch tin lỗi 3 lần liên tiếp.
 
 ## config.json (giờ Việt Nam)
 

@@ -263,6 +263,35 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(valid_entry_limit({"direction": "SELL", "entry": 4500.0, "sl": 4510.0, "tp": 4485.0}, 1.0), 4497.5)
         self.assertEqual(valid_entry_limit({"direction": "BUY", "entry": 0.78, "sl": 0.75, "tp": 0.855}, 1.0, 5), 0.8025)
 
+    def test_reaction_follow_updates_state_csv_and_report(self):
+        summary = bot.summarize_rows([
+            {"symbol": "BTCUSD", "result": "TP", "pnl": "10.0", "risk": "5.0", "followed": "yes"},
+            {"symbol": "ETHUSD", "result": "SL", "pnl": "-5.0", "risk": "5.0", "followed": "no"},
+        ])
+        self.assertIn("ĐÃ THEO (✅)", summary)
+        self.assertIn("+10.00 $", summary)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            csv_p, state_p = tmp_path / "signals.csv", tmp_path / "state.json"
+            fake = MagicMock(channel_id=123, say=AsyncMock(), backup=AsyncMock())
+            fake.user = MagicMock(id=999)
+            fake.state = {
+                "assets": {"BTCUSD": {"day": "2026-12-28", "open": {"sent": "2026-12-28T10:00:00+07:00"}}},
+                "signal_msgs": {"777": {"symbol": "BTCUSD", "date": "2026-12-28", "sent": "2026-12-28T10:00:00+07:00", "followed": None}},
+            }
+            fake.asset_state = lambda sym: fake.state["assets"][sym]
+            fake.update_followed_csv = lambda s, d, f: bot.Bot.update_followed_csv(fake, s, d, f)
+            payload = MagicMock(user_id=111, channel_id=123, message_id=777, emoji=bot.EMOJI_FOLLOW)
+            with patch.object(bot, "CSV_FILE", csv_p), patch.object(bot, "STATE", state_p):
+                bot.Bot.write_row(fake, {"date": "2026-12-28", "symbol": "BTCUSD", "result": "OPEN"})
+                asyncio.run(bot.Bot.on_raw_reaction_add(fake, payload))
+                rows = bot.read_csv_rows()
+        self.assertEqual(fake.state["signal_msgs"]["777"]["followed"], "yes")
+        self.assertEqual(fake.state["assets"]["BTCUSD"]["open"]["followed"], "yes")
+        self.assertEqual(rows[0]["followed"], "yes")
+        fake.say.assert_awaited_once()
+
     def test_binance_bars_and_per_asset_provider(self):
         t0 = int(at(DAY, "08:00").timestamp() * 1000)
         fake_resp = MagicMock()

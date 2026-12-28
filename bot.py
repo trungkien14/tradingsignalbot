@@ -25,8 +25,9 @@ from strategy import (HOUR, ROOT, VN, asset_cfg, at, check_signal_at, compute_in
                       trade_exit_time, trend_ok, valid_entry_limit)
 
 STATE, CSV_FILE = ROOT / "state.json", ROOT / "signals.csv"
+EMOJI_FOLLOW, EMOJI_SKIP = "✅", "❌"
 FIELDS = ["date", "time", "symbol", "direction", "entry", "sl", "tp", "lot", "risk", "reward",
-          "margin", "spread", "result", "exit_price", "exit_time", "pnl"]
+          "margin", "spread", "result", "exit_price", "exit_time", "pnl", "followed"]
 log = logging.getLogger("bot")
 # đúng 1 luồng: thư viện MT5 và cache/bộ đếm Twelve Data không bị gọi song song
 _IO = ThreadPoolExecutor(max_workers=1)
@@ -98,6 +99,9 @@ def summarize_rows(rows):
     lines = [_format_stats(sym, items) for sym, items in by_sym.items()]
     if len(by_sym) > 1:
         lines.append(_format_stats("TỔNG GỘP", closed))
+    followed = [r for r in closed if r.get("followed") == "yes"]
+    if followed:
+        lines.append(_format_stats(f"ĐÃ THEO ({EMOJI_FOLLOW})", followed))
     return "\n".join(lines)
 
 
@@ -215,8 +219,9 @@ class Bot(discord.Client):
     async def say(self, text, file_path=None):
         channel = self.get_channel(self.channel_id) or await self.fetch_channel(self.channel_id)
         kw = {"file": discord.File(file_path)} if file_path and file_path.exists() else {}
-        await channel.send(text, **kw)
+        msg = await channel.send(text, **kw)
         log.info(text)
+        return msg
 
     @tasks.loop(seconds=300)
     async def loop_step(self):
@@ -330,9 +335,66 @@ class Bot(discord.Client):
         self.asset_state(name)["day"] = day.isoformat()
         save_state(self.state)
 
+    def update_followed_csv(self, symbol, day_iso, followed):
+        if not CSV_FILE.exists():
+            return
+        try:
+            rows = read_csv_rows()
+            changed = False
+            for r in rows:
+                if r.get("symbol") == symbol and r.get("date") == day_iso:
+                    r["followed"] = followed
+                    changed = True
+            if not changed:
+                return
+            tmp = CSV_FILE.with_suffix(".tmp")
+            with tmp.open("w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.DictWriter(f, FIELDS, extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(rows)
+            os.replace(tmp, CSV_FILE)
+        except OSError:
+            log.exception("Không cập nhật được followed trong signals.csv")
+
+    async def on_raw_reaction_add(self, payload):
+        if self.user and payload.user_id == self.user.id:
+            return
+        if payload.channel_id != self.channel_id:
+            return
+        emoji = str(payload.emoji)
+        if emoji not in (EMOJI_FOLLOW, EMOJI_SKIP):
+            return
+        sig_msgs = self.state.get("signal_msgs", {})
+        info = sig_msgs.get(str(payload.message_id))
+        if not info:
+            return
+        followed = "yes" if emoji == EMOJI_FOLLOW else "no"
+        if info.get("followed") == followed:
+            return
+        info["followed"] = followed
+        sym = info["symbol"]
+        open_trade = self.asset_state(sym).get("open")
+        if open_trade and open_trade.get("sent") == info.get("sent"):
+            open_trade["followed"] = followed
+        save_state(self.state)
+        self.update_followed_csv(sym, info["date"], followed)
+        await self.say(f"{emoji} [{sym}] Đã ghi nhận: **{'Có theo' if followed == 'yes' else 'Bỏ qua'}** lệnh {info['date']}.")
+        await self.backup()
+
     def write_row(self, row):
         try:
             new = not CSV_FILE.exists()
+            if not new:
+                with CSV_FILE.open("r", newline="", encoding="utf-8-sig") as f:
+                    header = next(csv.reader(f), [])
+                if header != FIELDS:
+                    rows = read_csv_rows()
+                    tmp = CSV_FILE.with_suffix(".tmp")
+                    with tmp.open("w", newline="", encoding="utf-8-sig") as f:
+                        writer = csv.DictWriter(f, FIELDS, extrasaction="ignore")
+                        writer.writeheader()
+                        writer.writerows(rows)
+                    os.replace(tmp, CSV_FILE)
             with CSV_FILE.open("a", newline="", encoding="utf-8-sig") as f:
                 writer = csv.DictWriter(f, FIELDS, extrasaction="ignore")
                 if new:
@@ -536,12 +598,25 @@ class Bot(discord.Client):
         min_rr = acfg.get("min_entry_rr", 1.0)
         limit_op = "<=" if direction == "BUY" else ">="
         limit_price = valid_entry_limit(new, min_rr, digits)
-        await self.say(
+        msg = await self.say(
             f"🔔 **{direction} {name}**\nEntry: {new['entry']}\n"
             f"Vùng vào hợp lệ: {limit_op} {limit_price} (R:R >= {min_rr:.1f})\n"
             f"SL: {new['sl']}\n"
             f"TP: {new['tp']}\nLot tham khảo: {acfg['lot']}\nRủi ro: {new['risk']} $ | Lãi: {new['reward']} $\n"
-            f"Lúc: {now:%H:%M %d/%m/%Y} (giờ VN)\nBạn tự quyết định có vào lệnh hay không.")
+            f"Lúc: {now:%H:%M %d/%m/%Y} (giờ VN)\nBạn tự quyết định có vào lệnh hay không.\n"
+            f"React {EMOJI_FOLLOW} nếu theo lệnh, {EMOJI_SKIP} nếu bỏ qua.")
+        if msg is not None:
+            new["msg_id"] = msg.id
+            sig_msgs = self.state.setdefault("signal_msgs", {})
+            sig_msgs[str(msg.id)] = {"symbol": name, "date": day.isoformat(), "sent": new["sent"], "followed": None}
+            if len(sig_msgs) > 50:
+                for old_id in list(sig_msgs)[:-50]:
+                    sig_msgs.pop(old_id, None)
+            for emoji in (EMOJI_FOLLOW, EMOJI_SKIP):
+                try:
+                    await msg.add_reaction(emoji)
+                except Exception:
+                    log.warning("Không gắn được reaction %s cho %s", emoji, name)
         st["day"] = day.isoformat()
         st["open"] = new
         save_state(self.state)

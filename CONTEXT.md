@@ -11,13 +11,13 @@ Bot Discord CHỈ gửi tín hiệu (vàng, BTC, ETH, SOL, XRP), không đặt l
 - Mọi giờ đổi sang giờ VN ngay khi đọc; quy tắc giờ server cấu hình bằng `server_time`.
 - Lời gọi chặn (HTTP, MT5) chạy ngoài event loop trên đúng 1 luồng phụ, để thư viện MT5 và cache/bộ đếm Twelve Data không bị gọi song song.
 - Trạng thái ở `state.json` (ghi nguyên tử) để khởi động lại không phát trùng.
-- `signals.csv` chỉ ghi thêm: một dòng OPEN lúc phát, một dòng kết quả khi chạm TP/SL hoặc hết giờ.
+- `signals.csv` chỉ ghi thêm: một dòng OPEN lúc phát, một dòng kết quả khi chạm TP/SL hoặc hết giờ (kèm cột `followed` để ghi nhận `✅`/`❌` khi người dùng react).
 - Lưu bền miễn phí: sao lưu `state.json`, `signals.csv` vào kênh Discord riêng (`DISCORD_BACKUP_CHANNEL_ID`); chỉ khôi phục khi file local chưa có; khôi phục lỗi thì không sao lưu.
 - Lịch tin: tin USD mạnh trong tuần tự tải (`news_feed.py`), gộp với `news` nhập tay; tải lỗi thì bot vẫn chạy, thử lại sau 30 phút.
 - Có biến `PORT` thì mở HTTP health server (dùng khi chạy trên Render).
 
 ## Cấu trúc
-- `bot.py`: vòng lặp, lệnh `/status`, `/report` (lãi ròng, tổng R, PF, Max DD), `/news`, `/export`, báo cáo tuần tự động, cảnh báo giá/API/lỗi lịch tin (>= 3 lần), vùng vào lệnh hợp lệ (`min_entry_rr`), sao lưu, `--check`.
+- `bot.py`: vòng lặp, lệnh `/status`, `/report` (lãi ròng, tổng R, PF, Max DD, lọc `ĐÃ THEO (✅)`), `/news`, `/export`, báo cáo tuần tự động, gắn & đọc reaction `✅`/`❌` (`on_raw_reaction_add`), cảnh báo giá/API/lỗi lịch tin (>= 3 lần), vùng vào lệnh hợp lệ (`min_entry_rr`), sao lưu, `--check`.
 - `strategy.py`: chiến lược, chỉ báo (`EMA`, `ATR`, `RSI`, `ADX`), lọc xu hướng, giờ, `valid_entry_limit`, mô phỏng TP/SL, PnL.
 - `mt5_data.py`, `twelvedata_data.py`, `binance_data.py`: nguồn giá.
 - `news_feed.py`: lịch tin ForexFactory.
