@@ -389,7 +389,8 @@ class Bot(discord.Client):
             await self.backup()  # sau từng mã để thu hẹp khoảng mất dữ liệu
 
     async def maybe_pre_alert(self, name, acfg, now, rng=None):
-        if now.minute < 50:
+        is_h4 = acfg.get("timeframe") == "4h"
+        if now.minute < 50 or (is_h4 and now.hour % 4 != 3):
             return
         key = (now.date().isoformat(), now.hour)
         if self.pre_alerted.get(name) == key:
@@ -401,7 +402,8 @@ class Bot(discord.Client):
         reason = pre_alert_reason(bars, t.bid, acfg, rng=rng)
         if reason:
             self.pre_alerted[name] = key
-            await self.say(f"👀 [{name}] Chuẩn bị đóng nến H1 ({now.hour + 1:02d}:00): {reason}.")
+            tf_lbl = "H4" if is_h4 else "H1"
+            await self.say(f"👀 [{name}] Chuẩn bị đóng nến {tf_lbl} ({(now.hour + 1) % 24:02d}:00): {reason}.")
 
     async def step_asset(self, name, acfg, now):
         st = self.asset_state(name)
@@ -445,7 +447,9 @@ class Bot(discord.Client):
             return
         if news_day(day, acfg):
             return await self.skip(name, day, "ngày có tin trong danh sách")
-        if self.h1_hour.get(name) == now.hour and now.minute >= 10:
+        tf = acfg.get("timeframe", "1h")
+        tf_bucket = now.hour // 4 if tf == "4h" else now.hour
+        if self.h1_hour.get(name) == tf_bucket and now.minute >= 10:
             rng = get_range(self.h1_cache.get(name, [])) if strat == "asian_range" else None
             await self.maybe_pre_alert(name, acfg, now, rng=rng)
             return
@@ -489,14 +493,19 @@ class Bot(discord.Client):
                 return
             new, reason = make_trade(direction, tick.ask if direction == "BUY" else tick.bid, *rng, acfg)
         else:
-            # EMA200 cần lịch sử dài để khớp backtest; 60 ngày vẫn chỉ tốn 1 lượt API
-            h1 = await run_io(prov.closed_h1, acfg, now - timedelta(days=60), now)
-            self.h1_hour[name] = now.hour
+            # EMA200 cần lịch sử dài để khớp backtest; H1 lấy 60 ngày, H4 lấy 240 ngày
+            if tf == "4h":
+                h1 = await run_io(prov.closed_bars, acfg, "4h", now - timedelta(days=240), now)
+                bar_delta = timedelta(hours=4)
+            else:
+                h1 = await run_io(prov.closed_h1, acfg, now - timedelta(days=60), now)
+                bar_delta = HOUR
+            self.h1_hour[name] = tf_bucket
             self.h1_cache[name] = h1
             if len(h1) < 205:
                 return
             bar = h1[-1]
-            closed_at = bar["t"] + HOUR
+            closed_at = bar["t"] + bar_delta
             if now - closed_at > timedelta(minutes=acfg["max_signal_delay_minutes"]):
                 await self.maybe_pre_alert(name, acfg, now)
                 return
@@ -518,14 +527,15 @@ class Bot(discord.Client):
             return await self.skip(name, day, reason)
         ounces = acfg["lot"] * self.infos[name]["contract_size"]
         margin = await run_io(prov.margin, acfg, direction, new["entry"])
+        digits = acfg.get("digits", 2)
         new.update(date=day.isoformat(), time=f"{now:%H:%M:%S}", symbol=name, lot=acfg["lot"],
                    risk=round(abs(new["entry"] - new["sl"]) * ounces, 2),
                    reward=round(abs(new["tp"] - new["entry"]) * ounces, 2),
                    margin=None if margin is None else round(margin, 2),
-                   spread=round(tick.ask - tick.bid, 2), result="OPEN", sent=now.isoformat())
+                   spread=round(tick.ask - tick.bid, digits), result="OPEN", sent=now.isoformat())
         min_rr = acfg.get("min_entry_rr", 1.0)
         limit_op = "<=" if direction == "BUY" else ">="
-        limit_price = valid_entry_limit(new, min_rr)
+        limit_price = valid_entry_limit(new, min_rr, digits)
         await self.say(
             f"🔔 **{direction} {name}**\nEntry: {new['entry']}\n"
             f"Vùng vào hợp lệ: {limit_op} {limit_price} (R:R >= {min_rr:.1f})\n"
@@ -553,7 +563,7 @@ class Bot(discord.Client):
             return  # chưa có nến M1 hoặc lệnh còn đang chạy
         kind, price, when = result
         money = pnl(trade, price, acfg["lot"] * self.infos[name]["contract_size"])
-        row = {**trade, "result": kind, "exit_price": round(price, 2),
+        row = {**trade, "result": kind, "exit_price": round(price, acfg.get("digits", 2)),
                "exit_time": f"{when:%Y-%m-%d %H:%M}", "pnl": money}
         if self.write_row(row):
             self.asset_state(name)["open"] = None

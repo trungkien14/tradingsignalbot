@@ -1,4 +1,4 @@
-# Bot tín hiệu vàng, BTC, ETH, SOL (chỉ gửi tín hiệu, không đặt lệnh)
+# Bot tín hiệu vàng, BTC, ETH, SOL, XRP (chỉ gửi tín hiệu, không đặt lệnh)
 
 ## Mã và chiến lược (`assets` trong `config.json`)
 
@@ -8,6 +8,7 @@
 | BTCUSD | `donchian_trend72`: phá đỉnh/đáy 72 nến H1 theo xu hướng (`rr = 2.5`) | 3.5 x ATR(14) | 72 giờ | chạy |
 | ETHUSD | `donchian_trend72`: phá đỉnh/đáy 120 nến H1 theo xu hướng, `ADX(14) >= 25` | 2.5 x ATR(14) | 72 giờ | chạy |
 | SOLUSD | `donchian_trend72`: phá đỉnh/đáy 168 nến H1 theo xu hướng, `ADX(14) >= 20`, `rr = 2.5` | 4.0 x ATR(14) | 72 giờ | chạy |
+| XRPUSD | `donchian_trend72` (H4): phá đỉnh/đáy 24 nến H4 theo xu hướng, `ADX(14) >= 20`, `rr = 2.5` | 4.5 x ATR(14) | 144 giờ | chạy |
 
 TP = `rr` x khoảng SL (mặc định 1.5; `BTCUSD` và `SOLUSD` dùng 2.5). Mỗi mã tối đa một tín hiệu mỗi ngày, và không phát mới khi lệnh cũ còn mở. Tin nhắn tín hiệu kèm **Vùng vào hợp lệ** (mặc định giữ `R:R >= 1.0`, chỉnh bằng `min_entry_rr`) để tránh đuổi giá khi mở app trễ.
 

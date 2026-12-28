@@ -75,7 +75,7 @@ def run_day(day, bars, cfg, ounces):
     if reason:
         return None, "SL quá rộng" if "vượt" in reason else "giá quay qua SL"
     result, price, exit_t = simulate(trade, later)
-    trade.update(date=day, result=result, exit_price=round(price, 2),
+    trade.update(date=day, result=result, exit_price=round(price, cfg.get("digits", 2)),
                  pnl=pnl(trade, price, ounces), entry_time=first["t"],
                  exit_time=exit_t + HOUR if result == "TIME" else exit_t)
     return trade, None
@@ -98,11 +98,14 @@ def report(title, trades, skipped):
     print(f"Ngày bỏ qua: {len(skipped)} | {dict(Counter(r for _, r in skipped))}")
 
 
-def backtest_trend(data, acfg, ounces):
+def backtest_trend(data, acfg, ounces, step_h=1):
     ind = compute_indicators(data)
     trades, skipped = [], []
     last_exit_t = None
     seen_days = set()
+    bar_delta = timedelta(hours=step_h)
+    mode = str(acfg.get("exit_mode", "72h"))
+    hold_h = int(mode[:-1]) if mode.endswith("h") and mode[:-1].isdigit() else 72
     for i in range(len(data) - 1):
         b = data[i]
         day = b["t"].date()
@@ -118,7 +121,7 @@ def backtest_trend(data, acfg, ounces):
         if not sig:
             continue
         direction, sl_mult, atr_val = sig
-        closed_at = b["t"] + HOUR
+        closed_at = b["t"] + bar_delta
         if news_time(closed_at, acfg):
             seen_days.add(day)
             skipped.append((day, "giờ tin"))
@@ -133,18 +136,18 @@ def backtest_trend(data, acfg, ounces):
             seen_days.add(day)
             skipped.append((day, "SL không hợp lệ"))
             continue
-        end_t = nxt["t"] + timedelta(hours=72)
+        end_t = nxt["t"] + timedelta(hours=hold_h)
         later = [x for x in data[i + 1:] if x["t"] < end_t]
         res = simulate(trade, later)
         if res is None:
             continue
         result, price, exit_t = res
-        trade.update(date=day, result=result, exit_price=round(price, 2),
+        trade.update(date=day, result=result, exit_price=round(price, acfg.get("digits", 2)),
                      pnl=pnl(trade, price, ounces), entry_time=nxt["t"],
-                     exit_time=exit_t + HOUR if result == "TIME" else exit_t)
+                     exit_time=exit_t + bar_delta if result == "TIME" else exit_t)
         trades.append(trade)
         seen_days.add(day)
-        last_exit_t = exit_t + HOUR
+        last_exit_t = exit_t + bar_delta
     return trades, skipped
 
 
@@ -156,15 +159,17 @@ def backtest_asset(name, acfg, data_api):
     if errors:
         print(f"\n[{name}] Bỏ qua: {'; '.join(errors)}")
         return []
+    tf = acfg.get("timeframe", "1h")
+    step_h = 4 if tf == "4h" else 1
     now = datetime.now(VN)
     start = now - timedelta(days=round(365 * acfg["backtest_years"]))
-    data = data_api.bars(acfg, data_api.H1, start, now.replace(hour=0, minute=0, second=0, microsecond=0))
+    data = data_api.bars(acfg, tf, start, now.replace(hour=0, minute=0, second=0, microsecond=0))
     if not data:
-        print(f"\n[{name}] Không có dữ liệu H1.")
+        print(f"\n[{name}] Không có dữ liệu {tf}.")
         return []
     first, last = data[0]["t"].date(), data[-1]["t"].date()
     strat = acfg.get("strategy", "asian_range")
-    print(f"\n==================== {name} ({acfg.get('api_symbol', name)} | {strat}) ====================")
+    print(f"\n==================== {name} ({acfg.get('api_symbol', name)} | {strat} | {tf}) ====================")
     print(f"Dữ liệu: {first} -> {last}, {len(data)} nến. Spread tối thiểu: {acfg['min_spread']} $")
 
     ounces = acfg["lot"] * info["contract_size"]
@@ -187,7 +192,7 @@ def backtest_asset(name, acfg, data_api):
             else:
                 skipped.append((day, reason))
     else:
-        trades, skipped = backtest_trend(data, acfg, ounces)
+        trades, skipped = backtest_trend(data, acfg, ounces, step_h=step_h)
 
     for t in trades:
         t["symbol"] = name

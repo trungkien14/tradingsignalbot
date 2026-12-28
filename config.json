@@ -72,6 +72,26 @@
       "max_sl_distance": null,
       "trade_weekends": true,
       "exit_mode": "72h"
+    },
+    "XRPUSD": {
+      "enabled": true,
+      "data_source": "binance",
+      "timeframe": "4h",
+      "strategy": "donchian_trend72",
+      "donchian_lookback": 24,
+      "min_adx": 20,
+      "rr": 2.5,
+      "sl_atr_mult": 4.5,
+      "api_symbol": "XRP/USD",
+      "digits": 5,
+      "lot": 80,
+      "contract_size": 1,
+      "min_spread": 0.00444,
+      "entry_slippage": 0.00444,
+      "swap_per_night": {"BUY": -0.00066, "SELL": -0.00066},
+      "max_sl_distance": null,
+      "trade_weekends": true,
+      "exit_mode": "144h"
     }
   }
 }

@@ -70,17 +70,18 @@ def find_breakout(bars, high, low, cfg):
 
 def make_trade(direction, entry, high, low, cfg):
     """Trả về (lệnh, None) hoặc (None, lý do bỏ qua)."""
+    digits = cfg.get("digits", 2)
     sign = 1 if direction == "BUY" else -1
     sl = low if direction == "BUY" else high
-    dist = round((entry - sl) * sign, 2)
+    dist = round((entry - sl) * sign, digits)
     if dist <= 0:
         return None, "giá đã quay qua mức SL trước khi vào lệnh"
     max_sl = cfg.get("max_sl_distance")
     if max_sl is not None and dist > max_sl:
-        return None, f"SL cách {dist:.2f} $, vượt giới hạn {max_sl} $"
+        return None, f"SL cách {dist:.{digits}f} $, vượt giới hạn {max_sl} $"
     rr = cfg.get("rr", 1.5)
-    return {"direction": direction, "entry": round(entry, 2), "sl": round(sl, 2),
-            "tp": round(entry + sign * rr * dist, 2)}, None
+    return {"direction": direction, "entry": round(entry, digits), "sl": round(sl, digits),
+            "tp": round(entry + sign * rr * dist, digits)}, None
 
 
 def simulate(trade, bars):
@@ -136,21 +137,22 @@ def atr_series(bars, period=14):
 
 
 def make_rr_trade(direction, entry, sl, cfg):
+    digits = cfg.get("digits", 2)
     sign = 1 if direction == "BUY" else -1
-    dist = round((entry - sl) * sign, 2)
+    dist = round((entry - sl) * sign, digits)
     if dist <= 0:
         return None, "giá đã quay qua mức SL trước khi vào lệnh"
     max_sl = cfg.get("max_sl_distance")
     if max_sl is not None and dist > max_sl:
-        return None, f"SL cách {dist:.2f} $, vượt giới hạn {max_sl} $"
+        return None, f"SL cách {dist:.{digits}f} $, vượt giới hạn {max_sl} $"
     rr = cfg.get("rr", 1.5)
-    return {"direction": direction, "entry": round(entry, 2), "sl": round(sl, 2),
-            "tp": round(entry + sign * rr * dist, 2)}, None
+    return {"direction": direction, "entry": round(entry, digits), "sl": round(sl, digits),
+            "tp": round(entry + sign * rr * dist, digits)}, None
 
 
-def valid_entry_limit(trade, min_rr=1.0):
+def valid_entry_limit(trade, min_rr=1.0, digits=2):
     """Mức giá giới hạn còn giữ được R:R >= min_rr nếu vào lệnh trễ (trượt giá)."""
-    return round((trade["tp"] + min_rr * trade["sl"]) / (1.0 + min_rr), 2)
+    return round((trade["tp"] + min_rr * trade["sl"]) / (1.0 + min_rr), digits)
 
 
 def rsi_series(values, period=6):
@@ -237,8 +239,9 @@ def trend_ok(direction, bars, idx, ind, mode):
 
 
 def trade_exit_time(trade, cfg):
-    if cfg.get("exit_mode") == "72h":
-        return datetime.fromisoformat(trade["sent"]) + timedelta(hours=72)
+    mode = str(cfg.get("exit_mode", ""))
+    if mode.endswith("h") and mode[:-1].isdigit():
+        return datetime.fromisoformat(trade["sent"]) + timedelta(hours=int(mode[:-1]))
     return exit_time(date.fromisoformat(trade["date"]), cfg)
 
 
@@ -319,8 +322,10 @@ def pre_alert_reason(bars, price, acfg, rng=None):
             return None
         hi = max(x["h"] for x in bars[-lookback:])
         lo = min(x["l"] for x in bars[-lookback:])
+        d = acfg.get("digits", 2)
+        tf_label = "H4" if acfg.get("timeframe") == "4h" else "H1"
         if ema50 > ema200 and price > ema50 and price >= hi - 0.3 * atr:
-            return f"giá ({price:.2f}) đang sát đỉnh {lookback}h {hi:.2f} (BUY)"
+            return f"giá ({price:.{d}f}) đang sát đỉnh {lookback}{tf_label[1:].lower()} {hi:.{d}f} (BUY)"
         if ema50 < ema200 and price < ema50 and price <= lo + 0.3 * atr:
-            return f"giá ({price:.2f}) đang sát đáy {lookback}h {lo:.2f} (SELL)"
+            return f"giá ({price:.{d}f}) đang sát đáy {lookback}{tf_label[1:].lower()} {lo:.{d}f} (SELL)"
     return None

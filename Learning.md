@@ -16,7 +16,7 @@
 
 ## (4) Đánh giá chiến lược & chống overfitting
 - Đo lường đúng lợi thế: `R-multiple expectancy`, `Profit Factor (PF)`, `Recovery Factor (PnL / Max DD)`, `lot cố định vs risk % cố định`
-- Chi phí thực tế: `spread`, `slippage`, `swap_per_night` (phí qua đêm có thể đảo chiều lợi nhuận), `Max Slippage / Entry Zone` (bảo toàn R:R tối thiểu khi vào trễ)
+- Chi phí thực tế: `spread`, `slippage`, `swap_per_night` (phí qua đêm có thể đảo chiều lợi nhuận), `Max Slippage / Entry Zone` (bảo toàn R:R tối thiểu khi vào trễ), `timeframe & cost-to-ATR ratio` (spread/slippage cao trên H1 có thể ăn mòn kỳ vọng R; nâng khung lên H4 giúp tăng ATR và giảm tỷ trọng chi phí/1R)
 - Chống overfitting: `parameter sensitivity (plateau vs spike)`, `semi-annual / walk-forward stability`, `live-backtest parity (lịch sử nến đồng nhất)`, `t-stat / p-value của Mean R`, `Bootstrap resampling & độ tập trung Top 5% lệnh thắng`
 
 ## Câu hỏi (phân loại theo chủ đề)

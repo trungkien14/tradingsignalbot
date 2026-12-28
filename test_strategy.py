@@ -261,6 +261,7 @@ class StrategyTest(unittest.TestCase):
     def test_valid_entry_limit(self):
         self.assertEqual(valid_entry_limit({"direction": "BUY", "entry": 4500.0, "sl": 4490.0, "tp": 4515.0}, 1.0), 4502.5)
         self.assertEqual(valid_entry_limit({"direction": "SELL", "entry": 4500.0, "sl": 4510.0, "tp": 4485.0}, 1.0), 4497.5)
+        self.assertEqual(valid_entry_limit({"direction": "BUY", "entry": 0.78, "sl": 0.75, "tp": 0.855}, 1.0, 5), 0.8025)
 
     def test_binance_bars_and_per_asset_provider(self):
         t0 = int(at(DAY, "08:00").timestamp() * 1000)

@@ -8,7 +8,8 @@ import requests
 from strategy import HOUR, VN
 
 BASE_URL = "https://data-api.binance.vision/api/v3"
-H1, M1 = "1h", "1m"
+H1, H4, M1 = "1h", "4h", "1m"
+TF_DELTA = {H1: HOUR, H4: timedelta(hours=4)}
 _TIMEOUT = 15
 _tick_cache = {}
 wait_on_limit = False
@@ -113,9 +114,14 @@ def bars(cfg, timeframe, start, end):
     return out
 
 
-def closed_h1(cfg, start, now):
+def closed_bars(cfg, timeframe, start, now):
     done = now - timedelta(seconds=10)
-    return [b for b in bars(cfg, H1, start, now) if b["t"] + HOUR <= done]
+    delta = TF_DELTA[timeframe]
+    return [b for b in bars(cfg, timeframe, start, now) if b["t"] + delta <= done]
+
+
+def closed_h1(cfg, start, now):
+    return closed_bars(cfg, H1, start, now)
 
 
 def tick(cfg, force=False):
