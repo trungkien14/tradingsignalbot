@@ -1,4 +1,4 @@
-# Bot tín hiệu vàng, BTC, ETH, SOL, XRP (chỉ gửi tín hiệu, không đặt lệnh)
+# Bot tín hiệu vàng, BTC, ETH, SOL, XRP, DOGE, DOT, ADA (chỉ gửi tín hiệu, không đặt lệnh)
 
 ## Mã và chiến lược (`assets` trong `config.json`)
 
@@ -9,10 +9,13 @@
 | ETHUSD | `donchian_trend72`: phá đỉnh/đáy 120 nến H1 theo xu hướng, `ADX(14) >= 25` | 2.5 x ATR(14) | 72 giờ | chạy |
 | SOLUSD | `donchian_trend72`: phá đỉnh/đáy 168 nến H1 theo xu hướng, `ADX(14) >= 20`, `rr = 2.5` | 4.0 x ATR(14) | 72 giờ | chạy |
 | XRPUSD | `donchian_trend72` (H4): phá đỉnh/đáy 24 nến H4 theo xu hướng, `ADX(14) >= 20`, `rr = 2.5` | 4.5 x ATR(14) | 144 giờ | chạy |
+| DOGEUSD | `supertrend` (H4): `ST(10, 3.0)` đảo chiều thuận `EMA200`, `rr = 2.5` | 3.5 x ATR(14) | 144 giờ | chạy |
+| DOTUSD | `bb_squeeze` (H4): nén `BB(20, 2.0)` dưới trung vị 50 nến + phá vỡ thuận `EMA50/200`, `rr = 2.5` | 3.0 x ATR(14) | 144 giờ | chạy |
+| ADAUSD | `bb_squeeze` (H4): nén `BB(20, 2.0)` dưới trung vị 50 nến + phá vỡ thuận `EMA50/200`, `rr = 2.5` | 3.0 x ATR(14) | 144 giờ | chạy |
 
-TP = `rr` x khoảng SL (mặc định 1.5; `BTCUSD` và `SOLUSD` dùng 2.5). Mỗi mã tối đa một tín hiệu mỗi ngày, và không phát mới khi lệnh cũ còn mở. Tin nhắn tín hiệu kèm **Vùng vào hợp lệ** (mặc định giữ `R:R >= 1.0`, chỉnh bằng `min_entry_rr`) để tránh đuổi giá khi mở app trễ.
+TP = `rr` x khoảng SL (mặc định 1.5; `BTCUSD`, `SOLUSD`, `XRPUSD`, `DOGEUSD`, `DOTUSD`, `ADAUSD` dùng 2.5). Mỗi mã tối đa một tín hiệu mỗi ngày, và không phát mới khi lệnh cũ còn mở. Tin nhắn tín hiệu kèm **Vùng vào hợp lệ** (mặc định giữ `R:R >= 1.0`, chỉnh bằng `min_entry_rr`) để tránh đuổi giá khi mở app trễ.
 
-Nguồn giá chọn bằng `data_source`: `twelvedata` (mặc định cho vàng, cần `TWELVEDATA_API_KEY`), `binance` (miễn phí, không cần key, đang dùng cho `BTCUSD`, `ETHUSD`, `SOLUSD`) hoặc `mt5` (chỉ Windows, chỉ đọc); có thể đặt riêng cho từng mã trong `assets`.
+Nguồn giá chọn bằng `data_source`: `twelvedata` (mặc định cho vàng, cần `TWELVEDATA_API_KEY`), `binance` (miễn phí, không cần key, đang dùng cho nhóm Crypto: `BTCUSD`, `ETHUSD`, `SOLUSD`, `XRPUSD`, `DOGEUSD`, `DOTUSD`, `ADAUSD`) hoặc `mt5` (chỉ Windows, chỉ đọc); có thể đặt riêng cho từng mã trong `assets`.
 
 ## Cài đặt từng bước (Windows)
 

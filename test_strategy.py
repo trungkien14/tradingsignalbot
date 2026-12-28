@@ -307,6 +307,26 @@ class StrategyTest(unittest.TestCase):
         self.assertIs(bot.Bot.provider(fake_bot, {"data_source": "twelvedata"}), twelvedata_data)
         self.assertIs(bot.Bot.provider(fake_bot, {"data_source": "binance"}), binance_data)
 
+    def test_bb_squeeze_and_supertrend_signals(self):
+        # Tạo chuỗi nến tăng nhẹ rồi nén chặt, sau đó bùng nổ lên
+        bars = []
+        for i in range(250):
+            c = 100.0 + i * 0.2 if i < 210 else 142.0 + (0.05 if i % 2 == 0 else -0.05)
+            bars.append({"t": at(DAY, "00:00") + timedelta(hours=4 * i),
+                         "o": c - 0.1, "h": c + 0.3, "l": c - 0.3, "c": c, "spread": 0.01})
+        # Nến cuối phá vỡ dải trên Bollinger sau giai đoạn nén
+        bars.append({"t": at(DAY, "00:00") + timedelta(hours=4 * 250),
+                     "o": 142.0, "h": 148.0, "l": 141.9, "c": 147.5, "spread": 0.01})
+        ind = compute_indicators(bars)
+        sig_bb = check_signal_at(bars, len(bars) - 1, ind, {"strategy": "bb_squeeze", "sl_atr_mult": 3.0})
+        self.assertEqual(sig_bb[:2], ("BUY", 3.0))
+
+        # Kiểm tra supertrend đảo chiều từ giảm (-1) sang tăng (1) trên EMA200
+        ind["supertrend"][-2] = -1
+        ind["supertrend"][-1] = 1
+        sig_st = check_signal_at(bars, len(bars) - 1, ind, {"strategy": "supertrend", "sl_atr_mult": 3.5})
+        self.assertEqual(sig_st[:2], ("BUY", 3.5))
+
 
 if __name__ == "__main__":
     unittest.main()

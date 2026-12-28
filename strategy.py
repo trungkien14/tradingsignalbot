@@ -1,5 +1,6 @@
 """Logic thuần (không MT5, không Discord), dùng chung cho bot và backtest."""
 import json
+import math
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -210,14 +211,57 @@ def adx_series(bars, period=14):
     return out
 
 
+def bollinger_series(values, period=20, num_std=2.0):
+    """Dải Bollinger (upper, lower, relative_width)."""
+    n = len(values)
+    hi, lo, width = [None] * n, [None] * n, [None] * n
+    for i in range(period - 1, n):
+        w = values[i - period + 1:i + 1]
+        m = sum(w) / period
+        sd = math.sqrt(sum((x - m) ** 2 for x in w) / period)
+        hi[i] = m + num_std * sd
+        lo[i] = m - num_std * sd
+        width[i] = (2.0 * num_std * sd) / m if m > 0 else 0.0
+    return hi, lo, width
+
+
+def supertrend_series(bars, period=10, mult=3.0):
+    """Chỉ báo Supertrend trả về hướng (1 = tăng, -1 = giảm, 0 = chưa đủ nến)."""
+    n = len(bars)
+    atr = atr_series(bars, period)
+    dirs = [0] * n
+    upper, lower = [None] * n, [None] * n
+    for i in range(period, n):
+        if atr[i] is None:
+            continue
+        hl2 = (bars[i]["h"] + bars[i]["l"]) / 2.0
+        bu = hl2 + mult * atr[i]
+        bl = hl2 - mult * atr[i]
+        if upper[i - 1] is None:
+            upper[i], lower[i], dirs[i] = bu, bl, 1
+            continue
+        upper[i] = bu if (bu < upper[i - 1] or bars[i - 1]["c"] > upper[i - 1]) else upper[i - 1]
+        lower[i] = bl if (bl > lower[i - 1] or bars[i - 1]["c"] < lower[i - 1]) else lower[i - 1]
+        if dirs[i - 1] == 1:
+            dirs[i] = -1 if bars[i]["c"] < lower[i] else 1
+        else:
+            dirs[i] = 1 if bars[i]["c"] > upper[i] else -1
+    return dirs
+
+
 def compute_indicators(bars):
     closes = [b["c"] for b in bars]
+    bb_hi, bb_lo, bb_w = bollinger_series(closes, 20, 2.0)
     return {
         "ema50": ema_series(closes, 50),
         "ema200": ema_series(closes, 200),
         "atr14": atr_series(bars, 14),
         "rsi6": rsi_series(closes, 6),
         "adx14": adx_series(bars, 14),
+        "bb_hi": bb_hi,
+        "bb_lo": bb_lo,
+        "bb_w": bb_w,
+        "supertrend": supertrend_series(bars, 10, 3.0),
     }
 
 
@@ -246,12 +290,15 @@ def trade_exit_time(trade, cfg):
 
 
 def check_signal_at(bars, idx, ind, cfg):
-    """Kiểm tra tín hiệu tại nến đóng bars[idx] cho rsi_pullback hoặc donchian_trend72.
+    """Kiểm tra tín hiệu tại nến đóng bars[idx] cho rsi_pullback, donchian_trend72, bb_squeeze, supertrend.
     Trả về (direction, sl_atr_mult, atr_val) hoặc None."""
     strat = cfg.get("strategy", "asian_range")
     b = bars[idx]
     ema50, ema200, atr = ind["ema50"][idx], ind["ema200"][idx], ind["atr14"][idx]
     if None in (ema50, ema200, atr) or atr <= 0:
+        return None
+    min_adx = cfg.get("min_adx", 0)
+    if min_adx > 0 and (ind["adx14"][idx] is None or ind["adx14"][idx] < min_adx):
         return None
 
     if strat == "rsi_pullback":
@@ -268,17 +315,38 @@ def check_signal_at(bars, idx, ind, cfg):
         lookback = cfg.get("donchian_lookback", 72)
         if idx < lookback:
             return None
-        min_adx = cfg.get("min_adx", 0)
-        if min_adx > 0:
-            adx = ind["adx14"][idx]
-            if adx is None or adx < min_adx:
-                return None
         hi = max(x["h"] for x in bars[idx - lookback:idx])
         lo = min(x["l"] for x in bars[idx - lookback:idx])
         sl_mult = cfg.get("sl_atr_mult", 2.5)
         if b["c"] > hi and ema50 > ema200 and b["c"] > ema50:
             return "BUY", sl_mult, atr
         if b["c"] < lo and ema50 < ema200 and b["c"] < ema50:
+            return "SELL", sl_mult, atr
+        return None
+
+    if strat == "bb_squeeze":
+        win = cfg.get("bb_squeeze_window", 50)
+        bb_hi, bb_lo, bb_w = ind["bb_hi"], ind["bb_lo"], ind["bb_w"]
+        if idx < win + 20 or bb_w[idx] is None or bb_w[idx - 1] is None:
+            return None
+        recent_w = [x for x in bb_w[idx - win:idx] if x is not None]
+        if not recent_w or bb_w[idx - 1] > sorted(recent_w)[len(recent_w) // 2]:
+            return None
+        sl_mult = cfg.get("sl_atr_mult", 3.0)
+        if b["c"] > bb_hi[idx] and bars[idx - 1]["c"] <= bb_hi[idx - 1] and ema50 > ema200:
+            return "BUY", sl_mult, atr
+        if b["c"] < bb_lo[idx] and bars[idx - 1]["c"] >= bb_lo[idx - 1] and ema50 < ema200:
+            return "SELL", sl_mult, atr
+        return None
+
+    if strat == "supertrend":
+        if idx < 1:
+            return None
+        st = ind["supertrend"]
+        sl_mult = cfg.get("sl_atr_mult", 3.5)
+        if st[idx] == 1 and st[idx - 1] == -1 and b["c"] > ema200:
+            return "BUY", sl_mult, atr
+        if st[idx] == -1 and st[idx - 1] == 1 and b["c"] < ema200:
             return "SELL", sl_mult, atr
     return None
 
@@ -328,4 +396,25 @@ def pre_alert_reason(bars, price, acfg, rng=None):
             return f"giá ({price:.{d}f}) đang sát đỉnh {lookback}{tf_label[1:].lower()} {hi:.{d}f} (BUY)"
         if ema50 < ema200 and price < ema50 and price <= lo + 0.3 * atr:
             return f"giá ({price:.{d}f}) đang sát đáy {lookback}{tf_label[1:].lower()} {lo:.{d}f} (SELL)"
+    elif strat == "bb_squeeze":
+        win = acfg.get("bb_squeeze_window", 50)
+        if len(bars) <= win + 20:
+            return None
+        bb_hi, bb_lo, bb_w = ind["bb_hi"][idx], ind["bb_lo"][idx], ind["bb_w"]
+        recent_w = [x for x in bb_w[idx - win:idx] if x is not None]
+        if bb_hi is None or bb_lo is None or not recent_w or bb_w[idx] is None:
+            return None
+        if bb_w[idx] <= sorted(recent_w)[len(recent_w) // 2]:
+            d = acfg.get("digits", 2)
+            if ema50 > ema200 and price >= bb_hi - 0.3 * atr:
+                return f"BB đang nén, giá ({price:.{d}f}) sát dải trên {bb_hi:.{d}f} (BUY)"
+            if ema50 < ema200 and price <= bb_lo + 0.3 * atr:
+                return f"BB đang nén, giá ({price:.{d}f}) sát dải dưới {bb_lo:.{d}f} (SELL)"
+    elif strat == "supertrend":
+        st_dir = ind["supertrend"][idx]
+        d = acfg.get("digits", 2)
+        if st_dir == -1 and price > ema200:
+            return f"giá ({price:.{d}f}) trên EMA200, canh Supertrend đảo chiều tăng (BUY)"
+        if st_dir == 1 and price < ema200:
+            return f"giá ({price:.{d}f}) dưới EMA200, canh Supertrend đảo chiều giảm (SELL)"
     return None
