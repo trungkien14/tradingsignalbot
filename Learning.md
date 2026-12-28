@@ -1,7 +1,7 @@
 # Learning (DevOps / MLOps)
 
 ## (1) Gọi dịch vụ ngoài
-- Thử lại & giới hạn: `retry cooldown`, `backoff`, `jitter`, `rate limit`
+- Thử lại & giới hạn: `retry cooldown`, `backoff`, `jitter`, `rate limit`, `multi-provider routing / quota offloading` (tách nguồn theo loại tài sản để giảm tải API có giới hạn ngày)
 - Gọi chặn & bất đồng bộ: `blocking call trong event loop`, `thread pool offload`, `interaction defer / response deadline`
 
 ## (2) Độ tin cậy & khôi phục

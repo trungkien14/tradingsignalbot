@@ -38,9 +38,13 @@ async def run_io(fn, *args):
 
 
 def get_provider(cfg):
-    if cfg.get("data_source", "mt5") == "twelvedata":
+    source = cfg.get("data_source", "mt5")
+    if source == "twelvedata":
         import twelvedata_data
         return twelvedata_data
+    if source == "binance":
+        import binance_data
+        return binance_data
     import mt5_data
     return mt5_data
 
@@ -194,6 +198,11 @@ class Bot(discord.Client):
 
     def asset_state(self, name):
         return self.state["assets"].setdefault(name, {"day": None, "open": None})
+
+    def provider(self, acfg):
+        if acfg.get("data_source") == self.cfg.get("data_source"):
+            return self.data
+        return get_provider(acfg)
 
     def effective_cfg(self, acfg):
         extra = [e["time"] for e in self.auto_news]
@@ -386,7 +395,7 @@ class Bot(discord.Client):
         if self.pre_alerted.get(name) == key:
             return
         bars = self.h1_cache.get(name)
-        t = await run_io(self.data.tick, acfg)
+        t = await run_io(self.provider(acfg).tick, acfg)
         if not bars or t is None:
             return
         reason = pre_alert_reason(bars, t.bid, acfg, rng=rng)
@@ -405,9 +414,10 @@ class Bot(discord.Client):
                                f"{trade['direction']}, hãy tự đóng ngay.")
                 trade["reminded"] = True
                 save_state(self.state)
+        prov = self.provider(acfg)
         # 2) Xác minh thông số mã
         if name not in self.infos:
-            info, errors = await run_io(self.data.verify, acfg)
+            info, errors = await run_io(prov.verify, acfg)
             if errors:
                 return await self.alert(name, "Không phát tín hiệu: " + "; ".join(errors))
             self.infos[name] = info
@@ -421,7 +431,7 @@ class Bot(discord.Client):
         # 4) Dữ liệu cũ (chỉ kiểm tra trong giờ giao dịch)
         day = now.date()
         if at(day, "08:00") <= now < exit_time(day, acfg):
-            age = await run_io(self.data.tick_age, acfg)
+            age = await run_io(prov.tick_age, acfg)
             if age is None or age > acfg["max_tick_age_seconds"]:
                 return await self.alert(name, "Dữ liệu giá bị cũ (hoặc thị trường nghỉ lễ). Không tin giá lúc này.")
             if age < -120:
@@ -445,7 +455,7 @@ class Bot(discord.Client):
                 return
             trend_mode = acfg.get("trend_filter")
             fetch_start = now - timedelta(days=60) if trend_mode else at(day, "08:00")
-            h1_all = await run_io(self.data.closed_h1, acfg, fetch_start, now)
+            h1_all = await run_io(prov.closed_h1, acfg, fetch_start, now)
             self.h1_hour[name] = now.hour
             self.h1_cache[name] = h1_all
             h1 = [b for b in h1_all if b["t"] >= at(day, "08:00")] if trend_mode else h1_all
@@ -474,13 +484,13 @@ class Bot(discord.Client):
                 return await self.skip(name, day, f"nến phá range đóng lúc {closed_at:%H:%M}, bot đã lỡ tín hiệu")
             if news_time(closed_at, acfg):
                 return await self.skip(name, day, "tín hiệu trùng khung giờ tin")
-            tick = await run_io(self.data.tick, acfg)
+            tick = await run_io(prov.tick, acfg)
             if tick is None:
                 return
             new, reason = make_trade(direction, tick.ask if direction == "BUY" else tick.bid, *rng, acfg)
         else:
             # EMA200 cần lịch sử dài để khớp backtest; 60 ngày vẫn chỉ tốn 1 lượt API
-            h1 = await run_io(self.data.closed_h1, acfg, now - timedelta(days=60), now)
+            h1 = await run_io(prov.closed_h1, acfg, now - timedelta(days=60), now)
             self.h1_hour[name] = now.hour
             self.h1_cache[name] = h1
             if len(h1) < 205:
@@ -496,7 +506,7 @@ class Bot(discord.Client):
                 return
             if news_time(closed_at, acfg):
                 return await self.skip(name, day, "tín hiệu trùng khung giờ tin")
-            tick = await run_io(self.data.tick, acfg)
+            tick = await run_io(prov.tick, acfg)
             if tick is None:
                 return
             direction, sl_mult, atr_val = sig
@@ -507,7 +517,7 @@ class Bot(discord.Client):
         if reason:
             return await self.skip(name, day, reason)
         ounces = acfg["lot"] * self.infos[name]["contract_size"]
-        margin = await run_io(self.data.margin, acfg, direction, new["entry"])
+        margin = await run_io(prov.margin, acfg, direction, new["entry"])
         new.update(date=day.isoformat(), time=f"{now:%H:%M:%S}", symbol=name, lot=acfg["lot"],
                    risk=round(abs(new["entry"] - new["sl"]) * ounces, 2),
                    reward=round(abs(new["tp"] - new["entry"]) * ounces, 2),
@@ -535,7 +545,8 @@ class Bot(discord.Client):
         hour = (now.date(), now.hour)
         if now < end and self.tp_sl_checked.get(name) == hour:
             return  # trước giờ thoát chỉ dò TP/SL mỗi giờ một lần để tiết kiệm lượt API
-        m1 = await run_io(self.data.bars, acfg, self.data.M1, sent, min(now, end))
+        prov = self.provider(acfg)
+        m1 = await run_io(prov.bars, acfg, prov.M1, sent, min(now, end))
         result = simulate(trade, m1)
         self.tp_sl_checked[name] = hour
         if result is None or (result[0] == "TIME" and now < end):
@@ -555,14 +566,22 @@ def check(cfg, data):
     if not data.connected():
         sys.exit(f"LỖI: chưa kết nối được nguồn dữ liệu ({cfg.get('data_source', 'mt5')}).")
     all_errors = []
+    checked_sources = {cfg.get("data_source", "mt5")}
     for name in cfg["assets"]:
         acfg = asset_cfg(cfg, name)
         if not acfg.get("enabled", True):
             print(f"[{name}] Đang tắt (enabled=false), bỏ qua.")
             continue
-        info, errors = data.verify(acfg)
-        age = data.tick_age(acfg)
-        print(f"[{name}] Thông số:", info, "| Tuổi giá (giây):", None if age is None else round(age))
+        prov = data if acfg.get("data_source") == cfg.get("data_source") else get_provider(acfg)
+        src = acfg.get("data_source", "mt5")
+        if src not in checked_sources:
+            checked_sources.add(src)
+            if not prov.connected():
+                all_errors.append(f"{name}: chưa kết nối được nguồn dữ liệu ({src})")
+                continue
+        info, errors = prov.verify(acfg)
+        age = prov.tick_age(acfg)
+        print(f"[{name}] ({src}) Thông số:", info, "| Tuổi giá (giây):", None if age is None else round(age))
         all_errors.extend(f"{name}: {e}" for e in errors)
     sys.exit("LỖI: " + "; ".join(all_errors) if all_errors else 0 if ok else "LỖI: unit test hỏng")
 

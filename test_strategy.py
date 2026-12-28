@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import binance_data
 import bot
 import news_feed
 import twelvedata_data
@@ -157,6 +158,7 @@ class StrategyTest(unittest.TestCase):
         trade = {"direction": "BUY", "entry": 106, "sl": 95, "tp": 128, "date": DAY.isoformat(),
                  "sent": at(DAY, "14:00").isoformat()}
         fake = MagicMock()
+        fake.provider.return_value = fake.data
         fake.tp_sl_checked, fake.infos = {}, {"A": {"contract_size": 1}}
         fake.say = AsyncMock()
         acfg = {"exit_mode": "72h", "lot": 0.1}
@@ -259,6 +261,21 @@ class StrategyTest(unittest.TestCase):
     def test_valid_entry_limit(self):
         self.assertEqual(valid_entry_limit({"direction": "BUY", "entry": 4500.0, "sl": 4490.0, "tp": 4515.0}, 1.0), 4502.5)
         self.assertEqual(valid_entry_limit({"direction": "SELL", "entry": 4500.0, "sl": 4510.0, "tp": 4485.0}, 1.0), 4497.5)
+
+    def test_binance_bars_and_per_asset_provider(self):
+        t0 = int(at(DAY, "08:00").timestamp() * 1000)
+        fake_resp = MagicMock()
+        fake_resp.json.return_value = [[t0, "100.0", "105.0", "99.0", "104.0", "10", t0 + 3599999]]
+        cfg = {"symbol": "BTCUSD", "api_symbol": "BTC/USD", "min_spread": 20.0, "lot": 0.01, "leverage": 66}
+        with patch("binance_data.requests.get", return_value=fake_resp):
+            out = binance_data.bars(cfg, binance_data.H1, at(DAY, "08:00"), at(DAY, "12:00"))
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["t"].hour, 8)
+        self.assertEqual(out[0]["c"], 104.0)
+
+        fake_bot = MagicMock(cfg={"data_source": "twelvedata"}, data=twelvedata_data)
+        self.assertIs(bot.Bot.provider(fake_bot, {"data_source": "twelvedata"}), twelvedata_data)
+        self.assertIs(bot.Bot.provider(fake_bot, {"data_source": "binance"}), binance_data)
 
 
 if __name__ == "__main__":

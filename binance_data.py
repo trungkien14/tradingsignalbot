@@ -1,0 +1,141 @@
+"""Lớp đọc giá Crypto từ Binance Public Market Data API (miễn phí, không cần API key)."""
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+from strategy import HOUR, VN
+
+BASE_URL = "https://data-api.binance.vision/api/v3"
+H1, M1 = "1h", "1m"
+_TIMEOUT = 15
+_tick_cache = {}
+wait_on_limit = False
+
+
+@dataclass
+class Tick:
+    bid: float
+    ask: float
+    time: int
+
+
+def _symbol(cfg):
+    if cfg.get("binance_symbol"):
+        return cfg["binance_symbol"]
+    sym = cfg.get("api_symbol", cfg.get("symbol", "BTC/USD"))
+    if sym.endswith("/USD"):
+        return sym[:-4] + "USDT"
+    return sym.replace("/", "")
+
+
+def _get(endpoint, params=None):
+    retries = 3 if wait_on_limit else 0
+    while True:
+        resp = requests.get(f"{BASE_URL}/{endpoint}", params=params, timeout=_TIMEOUT)
+        if not (retries and resp.status_code in (418, 429)):
+            break
+        retries -= 1
+        time.sleep(10)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def connected():
+    try:
+        resp = requests.get(f"{BASE_URL}/ping", timeout=_TIMEOUT)
+        return resp.status_code == 200
+    except Exception:
+        return False
+
+
+def verify(cfg):
+    """Kiểm tra symbol trên Binance, dùng thông số tài khoản trong config.json."""
+    errors = []
+    symbol = _symbol(cfg)
+    try:
+        t = tick(cfg, force=True)
+        if t is None:
+            errors.append(f"Không đọc được giá {symbol} từ Binance")
+    except Exception as exc:
+        errors.append(str(exc))
+    contract = cfg.get("contract_size", 1)
+    leverage = cfg.get("leverage", 66)
+    info = {
+        "contract_size": float(contract),
+        "volume_min": cfg["lot"],
+        "volume_step": 0.01,
+        "spread": cfg["min_spread"],
+        "currency": "USD",
+        "leverage": leverage,
+    }
+    if contract != 1:
+        errors.append(f"Contract size = {contract}, bot yêu cầu 1")
+    return info, errors
+
+
+def bars(cfg, timeframe, start, end):
+    """Nến mở trong [start, end), đã đổi sang giờ VN (tự phân trang mỗi 1000 nến)."""
+    symbol = _symbol(cfg)
+    out, seen = [], set()
+    cur_ms = int(start.astimezone(timezone.utc).timestamp() * 1000)
+    end_ms = int(end.astimezone(timezone.utc).timestamp() * 1000) - 1
+    while cur_ms <= end_ms:
+        rows = _get("klines", {
+            "symbol": symbol,
+            "interval": timeframe,
+            "startTime": cur_ms,
+            "endTime": end_ms,
+            "limit": 1000,
+        })
+        if not rows:
+            break
+        last_ms = cur_ms
+        for r in rows:
+            open_ms = int(r[0])
+            last_ms = max(last_ms, open_ms)
+            t = datetime.fromtimestamp(open_ms / 1000, tz=timezone.utc).astimezone(VN)
+            if start <= t < end and t not in seen:
+                seen.add(t)
+                out.append({
+                    "t": t,
+                    "o": float(r[1]),
+                    "h": float(r[2]),
+                    "l": float(r[3]),
+                    "c": float(r[4]),
+                    "spread": float(cfg["min_spread"]),
+                })
+        if len(rows) < 1000 or last_ms < cur_ms:
+            break
+        cur_ms = last_ms + 1
+    out.sort(key=lambda b: b["t"])
+    return out
+
+
+def closed_h1(cfg, start, now):
+    done = now - timedelta(seconds=10)
+    return [b for b in bars(cfg, H1, start, now) if b["t"] + HOUR <= done]
+
+
+def tick(cfg, force=False):
+    symbol = _symbol(cfg)
+    cached = _tick_cache.get(symbol)
+    if not force and cached is not None and (time.time() - cached[1]) < 30:
+        return cached[0]
+    data = _get("ticker/bookTicker", {"symbol": symbol})
+    bid, ask = float(data["bidPrice"]), float(data["askPrice"])
+    if bid <= 0 or ask <= 0:
+        return None
+    t = Tick(bid=bid, ask=ask, time=int(time.time()))
+    _tick_cache[symbol] = (t, time.time())
+    return t
+
+
+def tick_age(cfg):
+    t = tick(cfg, force=True)
+    return None if t is None else time.time() - t.time
+
+
+def margin(cfg, direction, price):
+    return round(price * cfg["lot"] * cfg.get("contract_size", 1) / cfg.get("leverage", 66), 2)

@@ -6,7 +6,7 @@ Bot Discord CHỈ gửi tín hiệu (vàng, BTC, ETH, SOL), không đặt lệnh
 ## Quyết định kiến trúc
 - Chỉ đọc MT5: mọi lời gọi MT5 nằm trong `mt5_data.py`; test cấm hàm đặt lệnh.
 - `strategy.py` thuần (không MT5, không Discord), dùng chung cho bot live và backtest để hai bên không lệch logic.
-- Hai nguồn dữ liệu cùng một bộ hàm (`connected`, `verify`, `bars`, `closed_h1`, `tick`, `tick_age`, `margin`); chọn bằng `data_source` trong `config.json` (`mt5` hoặc `twelvedata`).
+- Ba nguồn dữ liệu cùng một bộ hàm (`connected`, `verify`, `bars`, `closed_h1`, `tick`, `tick_age`, `margin`); chọn mặc định bằng `data_source` trong `config.json` (`mt5`, `twelvedata` hoặc `binance`) và có thể ghi đè riêng cho từng mã trong `assets` (hiện `GOLDmicro` dùng `twelvedata`, nhóm Crypto dùng `binance` qua `data-api.binance.vision` không cần API key).
 - Cấu hình theo mã: khối `assets` trong `config.json` ghi đè giá trị chung (`asset_cfg`); hỗ trợ bật/tắt bằng `enabled` (`true`/`false`). Mỗi mã chọn `strategy`: `asian_range` (hỗ trợ `trend_filter`: `ema50_200` / `ema200`, live tải 60 ngày nến H1 để khớp backtest), `rsi_pullback`, `donchian_trend72` (hỗ trợ `donchian_lookback`, `min_adx` theo ADX14 Wilder, `sl_atr_mult` và `rr` riêng theo mã).
 - Mọi giờ đổi sang giờ VN ngay khi đọc; quy tắc giờ server cấu hình bằng `server_time`.
 - Lời gọi chặn (HTTP, MT5) chạy ngoài event loop trên đúng 1 luồng phụ, để thư viện MT5 và cache/bộ đếm Twelve Data không bị gọi song song.
@@ -19,7 +19,7 @@ Bot Discord CHỈ gửi tín hiệu (vàng, BTC, ETH, SOL), không đặt lệnh
 ## Cấu trúc
 - `bot.py`: vòng lặp, lệnh `/status`, `/report` (lãi ròng, tổng R, PF, Max DD), `/news`, `/export`, báo cáo tuần tự động, cảnh báo giá/API/lỗi lịch tin (>= 3 lần), vùng vào lệnh hợp lệ (`min_entry_rr`), sao lưu, `--check`.
 - `strategy.py`: chiến lược, chỉ báo (`EMA`, `ATR`, `RSI`, `ADX`), lọc xu hướng, giờ, `valid_entry_limit`, mô phỏng TP/SL, PnL.
-- `mt5_data.py`, `twelvedata_data.py`: nguồn giá.
+- `mt5_data.py`, `twelvedata_data.py`, `binance_data.py`: nguồn giá.
 - `news_feed.py`: lịch tin ForexFactory.
 - `backtest.py`: backtest H1, xuất `backtest_trades.csv`.
 - `test_strategy.py`: unit test.

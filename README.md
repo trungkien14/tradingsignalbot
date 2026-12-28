@@ -11,7 +11,7 @@
 
 TP = `rr` x khoảng SL (mặc định 1.5; `BTCUSD` và `SOLUSD` dùng 2.5). Mỗi mã tối đa một tín hiệu mỗi ngày, và không phát mới khi lệnh cũ còn mở. Tin nhắn tín hiệu kèm **Vùng vào hợp lệ** (mặc định giữ `R:R >= 1.0`, chỉnh bằng `min_entry_rr`) để tránh đuổi giá khi mở app trễ.
 
-Nguồn giá chọn bằng `data_source`: `twelvedata` (đang dùng, cần `TWELVEDATA_API_KEY`) hoặc `mt5` (chỉ Windows, chỉ đọc).
+Nguồn giá chọn bằng `data_source`: `twelvedata` (mặc định cho vàng, cần `TWELVEDATA_API_KEY`), `binance` (miễn phí, không cần key, đang dùng cho `BTCUSD`, `ETHUSD`, `SOLUSD`) hoặc `mt5` (chỉ Windows, chỉ đọc); có thể đặt riêng cho từng mã trong `assets`.
 
 ## Cài đặt từng bước (Windows)
 
@@ -42,7 +42,7 @@ Nguồn giá chọn bằng `data_source`: `twelvedata` (đang dùng, cần `TWEL
    - `DISCORD_BACKUP_CHANNEL_ID` (tùy chọn): kênh riêng tư để sao lưu `state.json`, `signals.csv`.
 
    Không gửi file này cho ai. Lộ token thì Reset Token ngay.
-7. **Backtest**: `.venv\Scripts\python backtest.py` (hoặc thêm `--mt5` để dùng trực tiếp dữ liệu & spread từ MT5)
+7. **Backtest**: `.venv\Scripts\python backtest.py` (hoặc thêm `--mt5` / `--twelvedata` / `--binance` để ép dùng một nguồn cho tất cả mã)
 8. **Chạy bot**: `.venv\Scripts\python bot.py` (dừng bằng Ctrl+C).
    Máy phải bật, không Sleep; dùng `mt5` thì MT5 phải mở.
    Lệnh Discord: `/status`, `/report` (gồm tỉ lệ thắng, lãi ròng `$`, tổng R, Profit Factor, Max DD), `/news`, `/export`. Bot tự gửi tổng kết tuần vào tối Chủ Nhật và cảnh báo khi Twelve Data gần hết quota ngày hoặc lịch tin lỗi 3 lần liên tiếp.

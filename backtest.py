@@ -209,18 +209,24 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     load_dotenv(ROOT / ".env")
     cfg = load_config()
+    forced_source = None
     if "--mt5" in sys.argv:
-        cfg["data_source"] = "mt5"
+        forced_source = "mt5"
     elif "--twelvedata" in sys.argv:
-        cfg["data_source"] = "twelvedata"
-    data_api = get_provider(cfg)
-    data_api.wait_on_limit = True  # nhiều trang H1 vượt giới hạn lượt/phút
-    if not data_api.connected():
-        sys.exit(f"Chưa kết nối được nguồn dữ liệu ({cfg.get('data_source', 'mt5')}).")
+        forced_source = "twelvedata"
+    elif "--binance" in sys.argv:
+        forced_source = "binance"
 
     all_trades = []
     for name in cfg["assets"]:
-        all_trades.extend(backtest_asset(name, asset_cfg(cfg, name), data_api))
+        acfg = asset_cfg(cfg, name)
+        if forced_source:
+            acfg["data_source"] = forced_source
+        data_api = get_provider(acfg)
+        data_api.wait_on_limit = True  # nhiều trang H1 vượt giới hạn lượt/phút
+        if not data_api.connected():
+            sys.exit(f"Chưa kết nối được nguồn dữ liệu ({acfg.get('data_source', 'mt5')}).")
+        all_trades.extend(backtest_asset(name, acfg, data_api))
 
     if all_trades:
         # sụt gộp tính theo thứ tự đóng lệnh (chỉ lãi/lỗ đã chốt, không gồm lỗ tạm thời)

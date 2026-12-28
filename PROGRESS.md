@@ -7,7 +7,7 @@
 4. Mỗi dòng Sổ việc: việc | vì sao | file/vị trí | ưu tiên.
 5. Kiến trúc/quyết định thiết kế -> CONTEXT.md, không ghi ở đây.
 
-## 1. SỔ VIỆC (NGUỒN SỰ THẬT DUY NHẤT) — cập nhật lần cuối: 26/12
+## 1. SỔ VIỆC (NGUỒN SỰ THẬT DUY NHẤT) — cập nhật lần cuối: 28/12
 
 ### A. Nợ KIỂM CHỨNG (làm trước khi thêm tính năng)
 - [A13] Bot trên host: kiểm `/status`, sau đó restart xem có giữ được trạng thái không, và host có tự ngủ không. | bạn báo đã chạy, chưa có kết quả kiểm | `bot.py`, host | CAO
@@ -54,6 +54,8 @@
 
 - 26/12: thêm `SOLUSD` (`donchian_trend72`) vào `config.json`, README; chưa chạy (A17).
 - 26/12 (đã kiểm chứng): backtest, quét tham số & kiểm định chống overfit (walk-forward theo năm/nửa năm, plateau, Bootstrap 5.000 lần) cho `SOLUSD` và `BTCUSD`; thêm `sl_atr_mult` vào `strategy.py`, nâng cấp `BTCUSD` (`enabled: true`, `donchian_trend72`, `LB=72, ADX=0, RR=2.5, SL=3.5` -> `+18.2R`, `+88.88 $`, dương cả 3 năm) & `SOLUSD` (`LB=168, ADX=20, RR=2.5, SL=4.0` -> `+19.5R`, `+158.83 $`); `unittest` 22/22 pass, push `6326fce` lên `master`.
+- 28/12 (đã kiểm chứng): chạy test đối chứng nghỉ khung `23:00-07:00` VN (3 năm: giảm từ `+84.4R` xuống `+56.7R` nên không áp dụng); nghiên cứu 3 cặp Forex (`EURUSD`, `GBPUSD`, `USDJPY`) trên 3 năm H1/H4 (đều có `t < 1.0`, chưa đủ lợi thế).
+- 28/12 (đã kiểm chứng): thêm `binance_data.py` (`data-api.binance.vision`, không cần API key), hỗ trợ `data_source` riêng theo từng mã trong `bot.py` và `backtest.py`, chuyển `BTCUSD`, `ETHUSD`, `SOLUSD` sang `binance` (`GOLDmicro` giữ `twelvedata`); `bot.py --check` đạt 23/23 `unittest` và tuổi giá live 23/1/0/0 giây.
 
 ## 3. ĐÃ ĐÓNG
 - [A17] 26/12 (đã kiểm chứng): hoàn tất backtest & nâng cấp `SOLUSD` sang `LB=168, ADX=20, RR=2.5, SL=4.0` (`+19.5R`, `+158.83 $` / 3 năm; chi phí XM thật chuyển sang theo dõi ở [B6]).
