@@ -14,6 +14,14 @@ TF_DELTA = {H1: HOUR, H4: timedelta(hours=4)}
 _TIMEOUT = 15
 _tick_cache = {}
 wait_on_limit = False
+_ORIG_GET = requests.get
+_session = requests.Session()
+
+
+def _http_get(url, **kwargs):
+    """Dùng Session Keep-Alive để tái sử dụng TCP/TLS, vẫn tôn trọng mock requests.get trong test."""
+    getter = _session.get if requests.get is _ORIG_GET else requests.get
+    return getter(url, **kwargs)
 
 
 @dataclass
@@ -35,7 +43,7 @@ def _symbol(cfg):
 def _get(endpoint, params=None):
     retries = 3 if wait_on_limit else 0
     while True:
-        resp = requests.get(f"{BASE_URL}/{endpoint}", params=params, timeout=_TIMEOUT)
+        resp = _http_get(f"{BASE_URL}/{endpoint}", params=params, timeout=_TIMEOUT)
         if not (retries and resp.status_code in (418, 429)):
             break
         retries -= 1
@@ -46,7 +54,7 @@ def _get(endpoint, params=None):
 
 def connected():
     try:
-        resp = requests.get(f"{BASE_URL}/ping", timeout=_TIMEOUT)
+        resp = _http_get(f"{BASE_URL}/ping", timeout=_TIMEOUT)
         return resp.status_code == 200
     except Exception:
         return False
@@ -159,7 +167,7 @@ def prefetch_ticks(cfgs):
 
 
 def tick_age(cfg):
-    t = tick(cfg, force=True)
+    t = tick(cfg)
     return None if t is None else time.time() - t.time
 
 

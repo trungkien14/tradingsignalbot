@@ -195,14 +195,7 @@ class Bot(discord.Client):
                 for name in self.cfg["assets"]
                 if self.cfg["assets"][name].get("enabled", True)
             ]
-            # Nạp trước giá hàng loạt (vd: Binance lấy tất cả mã trong 1 HTTP request)
-            by_prov = {}
-            for _, acfg in enabled_assets:
-                prov = self.provider(acfg)
-                if hasattr(prov, "prefetch_ticks"):
-                    by_prov.setdefault(prov, []).append(acfg)
-            for prov, cfgs in by_prov.items():
-                await run_io(prov.prefetch_ticks, cfgs)
+            await self._prefetch_ticks(enabled_assets)
 
             opened, watching, done_today, weekend = [], [], [], []
             total_open_pnl, has_open_pnl = 0.0, False
@@ -302,6 +295,15 @@ class Bot(discord.Client):
 
     def asset_state(self, name):
         return self.state["assets"].setdefault(name, {"day": None, "open": None})
+
+    async def _prefetch_ticks(self, assets):
+        by_prov = {}
+        for _, acfg in assets:
+            prov = self.provider(acfg)
+            if hasattr(prov, "prefetch_ticks"):
+                by_prov.setdefault(prov, []).append(acfg)
+        for prov, cfgs in by_prov.items():
+            await run_io(prov.prefetch_ticks, cfgs)
 
     def _open_trade_pnl(self, name, acfg, trade, tick):
         if tick is None:
@@ -555,12 +557,17 @@ class Bot(discord.Client):
                    else "MT5 mất kết nối. Mở terminal và kiểm tra mạng.")
             return await self.alert("SYSTEM", msg)
         await self.alert("SYSTEM", None)
-        for name in self.cfg["assets"]:
-            if not self.cfg["assets"][name].get("enabled", True):
-                continue
+        enabled = [
+            (name, self.effective_cfg(asset_cfg(self.cfg, name)))
+            for name in self.cfg["assets"]
+            if self.cfg["assets"][name].get("enabled", True)
+        ]
+        if isinstance(self, Bot):
+            await self._prefetch_ticks(enabled)
+        for name, acfg in enabled:
             problem = None
             try:
-                await self.step_asset(name, self.effective_cfg(asset_cfg(self.cfg, name)), now)
+                await self.step_asset(name, acfg, now)
             except Exception as exc:
                 log.exception("[%s] Lỗi khi xử lý, thử lại ở chu kỳ sau", name)
                 # chỉ gửi tên lỗi: nội dung lỗi HTTP chứa URL kèm API key

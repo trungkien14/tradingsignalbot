@@ -14,6 +14,13 @@ _TIMEOUT = 15
 _tick_cache = {}
 _daily_calls = {"date": None, "count": 0}
 wait_on_limit = False  # chỉ backtest bật: gặp 429 thì chờ rồi gọi lại (live không được chặn)
+_ORIG_GET = requests.get
+_session = requests.Session()
+
+
+def _http_get(url, **kwargs):
+    getter = _session.get if requests.get is _ORIG_GET else requests.get
+    return getter(url, **kwargs)
 
 
 def daily_api_calls():
@@ -42,8 +49,8 @@ def _get(endpoint, params):
     # key đi qua header, không nằm trong URL: lỗi HTTP và log không làm lộ key
     retries = 3 if wait_on_limit else 0
     while True:
-        resp = requests.get(f"{BASE_URL}/{endpoint}", params=params,
-                            headers={"Authorization": f"apikey {key}"}, timeout=_TIMEOUT)
+        resp = _http_get(f"{BASE_URL}/{endpoint}", params=params,
+                         headers={"Authorization": f"apikey {key}"}, timeout=_TIMEOUT)
         today = datetime.now(VN).date().isoformat()
         if _daily_calls["date"] != today:
             _daily_calls.update(date=today, count=0)

@@ -2,6 +2,7 @@
 
 ## (1) Gọi dịch vụ ngoài
 - Thử lại & giới hạn: `retry cooldown`, `backoff`, `jitter`, `rate limit`, `multi-provider routing / quota offloading` (tách nguồn theo loại tài sản để giảm tải API có giới hạn ngày)
+- Hiệu năng mạng: `HTTP Keep-Alive / connection pooling` (`requests.Session` tái sử dụng TCP/TLS), `batch prefetching` (gom nhiều symbol vào 1 API call để tránh độ trễ tuần tự)
 - Gọi chặn & bất đồng bộ: `blocking call trong event loop`, `thread pool offload`, `interaction defer / response deadline`
 
 ## (2) Độ tin cậy & khôi phục

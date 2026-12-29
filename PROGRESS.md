@@ -7,7 +7,7 @@
 4. Mỗi dòng Sổ việc: việc | vì sao | file/vị trí | ưu tiên.
 5. Kiến trúc/quyết định thiết kế -> CONTEXT.md, không ghi ở đây.
 
-## 1. SỔ VIỆC (NGUỒN SỰ THẬT DUY NHẤT) — cập nhật lần cuối: 28/12
+## 1. SỔ VIỆC (NGUỒN SỰ THẬT DUY NHẤT) — cập nhật lần cuối: 29/12
 
 ### A. Nợ KIỂM CHỨNG (làm trước khi thêm tính năng)
 
@@ -51,6 +51,7 @@
 - 28/12 (đã kiểm chứng): quét 6 mã crypto Binance (`XRP`, `BNB`, `AVAX`, `LINK`, `DOGE`, `ADA`); thêm `XRPUSD` với thông số MT5 XM thật (`lot=80`, `digits=5`, `spread/slip=0.00444`, `swap=-0.00066`), hỗ trợ `digits`, `timeframe: "4h"`, `exit_mode: "144h"` trong `strategy.py`, `binance_data.py`, `bot.py`, `backtest.py`; nâng cấp `XRPUSD` lên `H4` (`LB=24, ADX=20, SL=4.5, RR=2.5, 144h`) đạt `72 lệnh | +159.94 $ | +5.3R | DD 6.9R` (dương cả 3 năm, `74/81 = 91.4%` lưới tham số dương, Bootstrap `P(R>0)=71.6%`, `p=0.279`); `bot.py --check` đạt `23/23` unit test.
 - 28/12 (đã kiểm chứng): thêm tính năng gắn sẵn reaction `✅`/`❌` dưới tin nhắn tín hiệu và lắng nghe `on_raw_reaction_add` để ghi nhận cột `followed` vào `state.json` & `signals.csv`, tách thống kê `ĐÃ THEO (✅)` trong `/report` và tổng kết tuần (`bot.py --check` đạt `24/24` unit test).
 - 28/12 (đã kiểm chứng): nghiên cứu mở rộng 20 mã (6 Chỉ số/Hàng hóa MT5 + 14 Crypto XM qua Binance 3 năm H1/H4) và 4 chiến thuật mới; thêm `bb_squeeze` & `supertrend` vào `strategy.py`, tích hợp `DOGEUSD` (`supertrend` H4 -> `+15.5R`, `+121.80 $`), `DOTUSD` (`bb_squeeze` H4 -> `+17.5R`, `+213.31 $`), `ADAUSD` (`bb_squeeze` H4 -> `+16.8R`, `+26.99 $`) cùng thông số MT5 XM thật (và cập nhật `SOLUSD`: `spread=0.36`, `swap=-0.0503`); `bot.py --check` đạt `25/25` unit test (tuổi giá `22/1/1/1/1/0/0/0` giây), `backtest.py` gộp 8 mã đạt `1262 lệnh | +922.24 $ | +138.0R | Max DD 42.5R`.
+- 29/12 (đã kiểm chứng): nâng cấp giao diện Discord Embed cho `/status` (phân nhóm rõ ràng, hiển thị lãi/lỗ lý thuyết tạm tính `$` và `R` cho lệnh đang mở, thay emoji màu to bằng ký tự gọn), `/report` & tổng kết tuần (`build_report_embed`); tối ưu hiệu năng `/status` và vòng lặp `Bot.step()` bằng HTTP Keep-Alive (`requests.Session`) trong `binance_data.py` & `twelvedata_data.py` và `prefetch_ticks` hàng loạt (1 request cho toàn bộ mã Binance) -> `unittest` 28/28 pass.
 
 ## 3. ĐÃ ĐÓNG
 - [A17] 26/12 (đã kiểm chứng): hoàn tất backtest & nâng cấp `SOLUSD` sang `LB=168, ADX=20, RR=2.5, SL=4.0` (`+19.5R`, `+158.83 $` / 3 năm; chi phí XM thật chuyển sang theo dõi ở [B6]).
