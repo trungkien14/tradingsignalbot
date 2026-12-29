@@ -342,6 +342,20 @@ class StrategyTest(unittest.TestCase):
         self.assertNotIn("{'TIME': 1}", embed.fields[0].value)
         self.assertIn("ĐÃ THEO", embed.fields[1].name)
 
+    def test_open_trade_pnl(self):
+        fake_bot = MagicMock(infos={"GOLDmicro": {"contract_size": 100}})
+        trade = {"direction": "SELL", "entry": 100.0, "sl": 105.0, "risk": 5.0}
+        tick = MagicMock(bid=97.0, ask=98.0)
+        money, r_val = bot.Bot._open_trade_pnl(fake_bot, "GOLDmicro", {"lot": 0.01}, trade, tick)
+        self.assertEqual(money, 2.0)
+        self.assertAlmostEqual(r_val, 0.4)
+
+        # Fallback từ risk khi infos chưa nạp
+        fake_bot.infos = {}
+        money2, r_val2 = bot.Bot._open_trade_pnl(fake_bot, "GOLDmicro", {"lot": 0.01}, trade, tick)
+        self.assertEqual(money2, 2.0)
+        self.assertAlmostEqual(r_val2, 0.4)
+
 
 if __name__ == "__main__":
     unittest.main()

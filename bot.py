@@ -190,14 +190,17 @@ class Bot(discord.Client):
             now = datetime.now(VN)
             today = now.date().isoformat()
             opened, watching, done_today, weekend = [], [], [], []
+            total_open_pnl, has_open_pnl = 0.0, False
             for name in self.cfg["assets"]:
                 acfg = asset_cfg(self.cfg, name)
                 if not acfg.get("enabled", True):
                     continue
                 st = self.asset_state(name)
+                prov = self.provider(acfg)
+                t = None
                 try:
-                    t = await run_io(self.data.tick, acfg)
-                    age = await run_io(self.data.tick_age, acfg)
+                    t = await run_io(prov.tick, acfg)
+                    age = await run_io(prov.tick_age, acfg)
                     price_txt = f"`{t.bid}`" if t else "`không có`"
                     if t and age is not None:
                         price_txt += f" *({max(0, age) / 60:.0f}p trước)*"
@@ -206,8 +209,16 @@ class Bot(discord.Client):
                 if st.get("open"):
                     o = st["open"]
                     dir_icon = "🟢 BUY" if o["direction"] == "BUY" else "🔴 SELL"
+                    money, r_val = self._open_trade_pnl(name, acfg, o, t)
+                    pnl_txt = ""
+                    if money is not None:
+                        total_open_pnl += money
+                        has_open_pnl = True
+                        p_icon = "📈" if money >= 0 else "📉"
+                        r_part = f" (`{r_val:+.2f}R`)" if r_val is not None else ""
+                        pnl_txt = f" · {p_icon} `{money:+.2f} $`{r_part}"
                     opened.append(
-                        f"{dir_icon} **{name}** — Giá: {price_txt}\n"
+                        f"{dir_icon} **{name}** — Giá: {price_txt}{pnl_txt}\n"
                         f"└ Entry `{o['entry']}` · SL `{o['sl']}` · TP `{o['tp']}`"
                     )
                 elif not acfg.get("trade_weekends", False) and now.weekday() >= 5:
@@ -220,7 +231,10 @@ class Bot(discord.Client):
             color = 0x2ECC71 if opened else (0x3498DB if watching else 0x95A5A6)
             embed = discord.Embed(title="📊 Trạng thái Bot", color=color)
             if opened:
-                embed.add_field(name=f"🔥 Đang mở lệnh ({len(opened)})", value="\n".join(opened), inline=False)
+                open_title = f"🔥 Đang mở lệnh ({len(opened)})"
+                if has_open_pnl:
+                    open_title += f" — Tạm tính: {total_open_pnl:+.2f} $"
+                embed.add_field(name=open_title, value="\n".join(opened), inline=False)
             if watching:
                 embed.add_field(name=f"👀 Đang canh tín hiệu ({len(watching)})", value="\n".join(watching), inline=False)
             if done_today:
@@ -274,6 +288,21 @@ class Bot(discord.Client):
 
     def asset_state(self, name):
         return self.state["assets"].setdefault(name, {"day": None, "open": None})
+
+    def _open_trade_pnl(self, name, acfg, trade, tick):
+        if tick is None:
+            return None, None
+        exit_p = tick.bid if trade["direction"] == "BUY" else getattr(tick, "ask", tick.bid)
+        if name in self.infos:
+            ounces = acfg["lot"] * self.infos[name]["contract_size"]
+        else:
+            sl_dist = abs(trade["entry"] - trade["sl"])
+            if not trade.get("risk") or sl_dist <= 0:
+                return None, None
+            ounces = float(trade["risk"]) / sl_dist
+        money = pnl(trade, exit_p, ounces)
+        risk = float(trade.get("risk") or 0)
+        return money, (money / risk if risk > 0 else None)
 
     def provider(self, acfg):
         if acfg.get("data_source") == self.cfg.get("data_source"):
