@@ -1,10 +1,10 @@
-"""Lớp CHỈ ĐỌC trên terminal MT5 đang chạy. Không có hàm đặt/sửa/đóng lệnh."""
+"""Nguồn dữ liệu CHỈ ĐỌC trên terminal MT5 đang chạy. Không có hàm đặt/sửa/đóng lệnh."""
 import time
 from datetime import timedelta, timezone
 
 import MetaTrader5 as mt5
 
-from strategy import HOUR, to_vn
+from trading_bot.config import HOUR, to_vn
 
 H1, M1 = mt5.TIMEFRAME_H1, mt5.TIMEFRAME_M1
 
@@ -23,12 +23,18 @@ def verify(cfg):
     name = cfg["symbol"]
     if not mt5.symbol_select(name, True):
         return None, [f"Không thấy symbol {name}: {mt5.last_error()}"]
-    s, acc, tick = mt5.symbol_info(name), mt5.account_info(), mt5.symbol_info_tick(name)
-    if not (s and acc and tick):
+    s, acc, t = mt5.symbol_info(name), mt5.account_info(), mt5.symbol_info_tick(name)
+    if not (s and acc and t):
         return None, [f"Không đọc được thông tin MT5: {mt5.last_error()}"]
-    info = {"contract_size": s.trade_contract_size, "volume_min": s.volume_min,
-            "volume_step": s.volume_step, "spread": round(tick.ask - tick.bid, 3),
-            "currency": acc.currency, "leverage": acc.leverage, "balance": acc.balance}
+    info = {
+        "contract_size": s.trade_contract_size,
+        "volume_min": s.volume_min,
+        "volume_step": s.volume_step,
+        "spread": round(t.ask - t.bid, 3),
+        "currency": acc.currency,
+        "leverage": acc.leverage,
+        "balance": acc.balance,
+    }
     errors = []
     if s.trade_contract_size != 1:
         errors.append(f"Contract size = {s.trade_contract_size}, bot yêu cầu 1 oz (sai thì tính rủi ro sai)")
@@ -44,8 +50,12 @@ def bars(cfg, timeframe, start, end):
     """Nến mở trong [start, end), đã đổi sang giờ VN."""
     name = cfg["symbol"]
     # +4 giờ vì MT5 lọc theo giờ server (GMT+2/+3)
-    rates = mt5.copy_rates_range(name, timeframe, start.astimezone(timezone.utc),
-                                 (end + timedelta(hours=4)).astimezone(timezone.utc))
+    rates = mt5.copy_rates_range(
+        name,
+        timeframe,
+        start.astimezone(timezone.utc),
+        (end + timedelta(hours=4)).astimezone(timezone.utc),
+    )
     if rates is None:
         raise RuntimeError(f"MT5 không trả dữ liệu: {mt5.last_error()}")
     point = mt5.symbol_info(name).point
@@ -53,9 +63,14 @@ def bars(cfg, timeframe, start, end):
     for r in rates:
         t = to_vn(int(r["time"]), cfg["server_time"])
         if start <= t < end:
-            out.append({"t": t, "o": float(r["open"]), "h": float(r["high"]),
-                        "l": float(r["low"]), "c": float(r["close"]),
-                        "spread": max(int(r["spread"]) * point, cfg["min_spread"])})
+            out.append({
+                "t": t,
+                "o": float(r["open"]),
+                "h": float(r["high"]),
+                "l": float(r["low"]),
+                "c": float(r["close"]),
+                "spread": max(int(r["spread"]) * point, cfg["min_spread"]),
+            })
     return out
 
 

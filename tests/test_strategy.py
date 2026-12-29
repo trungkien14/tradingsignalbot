@@ -7,13 +7,14 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import binance_data
-import bot
-import news_feed
-import twelvedata_data
-from strategy import (ROOT, VN, adx_series, asset_cfg, at, check_signal_at,
-                      compute_indicators, find_breakout, get_range, load_config,
-                      make_trade, pre_alert_reason, simulate, to_vn, trend_ok,
+from trading_bot.bot import client as bot
+from trading_bot.bot import reports, storage
+from trading_bot.config import ROOT, VN, asset_cfg, at, load_config, to_vn
+from trading_bot.providers import binance as binance_data
+from trading_bot.providers import news as news_feed
+from trading_bot.providers import twelvedata as twelvedata_data
+from trading_bot.strategy import (adx_series, check_signal_at,
+                      compute_indicators, find_breakout, get_range,                       make_trade, pre_alert_reason, simulate, trend_ok,
                       valid_entry_limit)
 
 DAY = date(2026, 3, 2)
@@ -81,7 +82,7 @@ class StrategyTest(unittest.TestCase):
             ]},
         })()
         with patch.dict(os.environ, {"TWELVEDATA_API_KEY": "test_key"}), \
-             patch("twelvedata_data.requests.get", return_value=fake_resp) as fake_get:
+             patch("trading_bot.providers.twelvedata.requests.get", return_value=fake_resp) as fake_get:
             out = twelvedata_data.bars(td_cfg, twelvedata_data.H1, at(DAY, "08:00"), at(DAY, "12:00"))
         sent = fake_get.call_args.kwargs
         self.assertNotIn("apikey", sent["params"])
@@ -99,12 +100,12 @@ class StrategyTest(unittest.TestCase):
                 {"country": "EUR", "impact": "High", "title": "ECB", "date": "2026-12-28T14:00:00+00:00"},
             ],
         })()
-        with patch("news_feed.requests.get", return_value=fake_news):
+        with patch("trading_bot.providers.news.requests.get", return_value=fake_news):
             evs = news_feed.fetch_usd_high_impact()
         self.assertEqual(len(evs), 1)
         self.assertEqual(evs[0]["title"], "CPI m/m")
         self.assertIn("BUY", pre_alert_reason([], 104.5, {"strategy": "asian_range"}, rng=(105, 95)))
-        summary = bot.summarize_rows([
+        summary = reports.summarize_rows([
             {"symbol": "GOLDmicro", "result": "TP", "pnl": "3.0"},
             {"symbol": "GOLDmicro", "result": "SL", "pnl": "-2.0"},
         ])
@@ -119,7 +120,7 @@ class StrategyTest(unittest.TestCase):
         fake.refresh_news = AsyncMock()
         fake.step_asset = AsyncMock(side_effect=[RuntimeError("url?apikey=SECRET"), None])
         with self.assertLogs("bot", "ERROR"):
-            asyncio.run(bot.Bot.step(fake, datetime.now(VN)))
+            asyncio.run(bot.SignalBot.step(fake, datetime.now(VN)))
         self.assertEqual(fake.step_asset.await_count, 2)
         self.assertIn("RuntimeError", str(fake.alert.await_args_list))
         self.assertNotIn("SECRET", str(fake.alert.await_args_list))
@@ -127,12 +128,12 @@ class StrategyTest(unittest.TestCase):
     def test_news_retry_after_failure(self):
         fake = MagicMock(auto_news=[], news_fetched_day=None, news_retry_at=None, news_failures=0, alert=AsyncMock())
         start = at(DAY, "09:00")
-        with patch("bot.news_feed.fetch_usd_high_impact", side_effect=[OSError("down"), []]) as fetch:
+        with patch("trading_bot.bot.client.news_feed.fetch_usd_high_impact", side_effect=[OSError("down"), []]) as fetch:
             with self.assertLogs("bot", "WARNING"):
-                asyncio.run(bot.Bot.refresh_news(fake, start))
-            asyncio.run(bot.Bot.refresh_news(fake, start + timedelta(minutes=29)))
+                asyncio.run(bot.SignalBot.refresh_news(fake, start))
+            asyncio.run(bot.SignalBot.refresh_news(fake, start + timedelta(minutes=29)))
             self.assertEqual(fetch.call_count, 1)
-            asyncio.run(bot.Bot.refresh_news(fake, start + timedelta(minutes=30)))
+            asyncio.run(bot.SignalBot.refresh_news(fake, start + timedelta(minutes=30)))
         self.assertEqual(fetch.call_count, 2)
         self.assertEqual(fake.news_fetched_day, DAY.isoformat())
 
@@ -150,7 +151,7 @@ class StrategyTest(unittest.TestCase):
         for now in (at(DAY, "05:00"), at(date(2026, 3, 7), "10:00")):  # ngoài giờ, thứ Bảy
             fake = MagicMock(infos={"A": {}}, problems={"A": "cũ"}, alert=AsyncMock())
             fake.asset_state.return_value = {"day": now.date().isoformat(), "open": None}
-            asyncio.run(bot.Bot.step_asset(fake, "A", {"early_close": {}}, now))
+            asyncio.run(bot.SignalBot.step_asset(fake, "A", {"early_close": {}}, now))
             fake.alert.assert_not_awaited()
             self.assertNotIn("A", fake.problems)
 
@@ -162,13 +163,13 @@ class StrategyTest(unittest.TestCase):
         fake.tp_sl_checked, fake.infos = {}, {"A": {"contract_size": 1}}
         fake.say = AsyncMock()
         acfg = {"exit_mode": "72h", "lot": 0.1}
-        with patch("bot.save_state"):  # không ghi đè state.json thật
+        with patch("trading_bot.bot.storage.save_state"), patch("trading_bot.bot.storage.append_csv_row") as append_row:  # không ghi đè state.json thật
             fake.data.bars.return_value = [bar(15, 106, 110, 100, 108)]
-            asyncio.run(bot.Bot.resolve(fake, "A", acfg, trade, at(DAY, "16:00")))
-            fake.write_row.assert_not_called()
+            asyncio.run(bot.SignalBot.resolve(fake, "A", acfg, trade, at(DAY, "16:00")))
+            append_row.assert_not_called()
             fake.data.bars.return_value = [bar(16, 108, 130, 107, 129)]
-            asyncio.run(bot.Bot.resolve(fake, "A", acfg, trade, at(DAY, "17:00")))
-        self.assertEqual(fake.write_row.call_args.args[0]["result"], "TP")
+            asyncio.run(bot.SignalBot.resolve(fake, "A", acfg, trade, at(DAY, "17:00")))
+        self.assertEqual(append_row.call_args.args[0]["result"], "TP")
 
     def test_restore_takes_newest_backup(self):
         def msg(data):
@@ -184,8 +185,8 @@ class StrategyTest(unittest.TestCase):
         fake.user.id = 1
         fake.backup_channel = AsyncMock(return_value=MagicMock(history=history))
         with tempfile.TemporaryDirectory() as tmp, \
-             patch("bot.STATE", Path(tmp) / "state.json"), patch("bot.CSV_FILE", Path(tmp) / "signals.csv"):
-            asyncio.run(bot.Bot.restore(fake))
+             patch("trading_bot.bot.storage.STATE_FILE", Path(tmp) / "state.json"), patch("trading_bot.bot.storage.CSV_FILE", Path(tmp) / "signals.csv"):
+            asyncio.run(bot.SignalBot.restore(fake))
         self.assertIn("A", fake.state["assets"])
         self.assertTrue(fake.backup_ready)
 
@@ -194,7 +195,7 @@ class StrategyTest(unittest.TestCase):
         fake.backup_channel = AsyncMock(side_effect=RuntimeError("no access"))
         fake.say = AsyncMock()
         with self.assertLogs("bot", "ERROR"):
-            asyncio.run(bot.Bot.restore(fake))
+            asyncio.run(bot.SignalBot.restore(fake))
         self.assertFalse(fake.backup_ready)
         fake.say.assert_awaited_once()
 
@@ -226,12 +227,12 @@ class StrategyTest(unittest.TestCase):
             AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock())
         fake.effective_cfg = lambda c: c
         fake.step_asset = AsyncMock()
-        asyncio.run(bot.Bot.step(fake, datetime.now(VN)))
+        asyncio.run(bot.SignalBot.step(fake, datetime.now(VN)))
         self.assertEqual(fake.step_asset.await_count, 1)
         self.assertEqual(fake.step_asset.await_args.args[0], "B")
 
     def test_report_metrics_and_health_alerts(self):
-        summary = bot.summarize_rows([
+        summary = reports.summarize_rows([
             {"symbol": "GOLDmicro", "result": "TP", "pnl": "6.0", "risk": "4.0"},
             {"symbol": "GOLDmicro", "result": "SL", "pnl": "-4.0", "risk": "4.0"},
             {"symbol": "ETHUSD", "result": "TP", "pnl": "3.0", "risk": "2.0"},
@@ -244,17 +245,17 @@ class StrategyTest(unittest.TestCase):
         fake = MagicMock(auto_news=[], news_fetched_day=None, news_retry_at=None, news_failures=0,
                          api_warned_day=None, alert=AsyncMock(), say=AsyncMock())
         fake.data.daily_api_calls.return_value = 700
-        asyncio.run(bot.Bot.check_health(fake, at(DAY, "10:00")))
-        asyncio.run(bot.Bot.check_health(fake, at(DAY, "11:00")))
+        asyncio.run(bot.SignalBot.check_health(fake, at(DAY, "10:00")))
+        asyncio.run(bot.SignalBot.check_health(fake, at(DAY, "11:00")))
         fake.say.assert_awaited_once()  # chỉ cảnh báo 1 lần/ngày
 
-        with patch("bot.news_feed.fetch_usd_high_impact", side_effect=[OSError("1"), OSError("2"), OSError("3"), []]):
+        with patch("trading_bot.bot.client.news_feed.fetch_usd_high_impact", side_effect=[OSError("1"), OSError("2"), OSError("3"), []]):
             with self.assertLogs("bot", "WARNING"):
                 for i in range(3):
-                    asyncio.run(bot.Bot.refresh_news(fake, at(DAY, "09:00") + timedelta(minutes=30 * i)))
+                    asyncio.run(bot.SignalBot.refresh_news(fake, at(DAY, "09:00") + timedelta(minutes=30 * i)))
             self.assertEqual(fake.alert.await_count, 1)
             self.assertEqual(fake.alert.await_args.args[0], "NEWS")
-            asyncio.run(bot.Bot.refresh_news(fake, at(DAY, "11:00")))
+            asyncio.run(bot.SignalBot.refresh_news(fake, at(DAY, "11:00")))
         self.assertEqual(fake.news_failures, 0)
         self.assertEqual(fake.alert.await_args.args, ("NEWS", None))
 
@@ -264,7 +265,7 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(valid_entry_limit({"direction": "BUY", "entry": 0.78, "sl": 0.75, "tp": 0.855}, 1.0, 5), 0.8025)
 
     def test_reaction_follow_updates_state_csv_and_report(self):
-        summary = bot.summarize_rows([
+        summary = reports.summarize_rows([
             {"symbol": "BTCUSD", "result": "TP", "pnl": "10.0", "risk": "5.0", "followed": "yes"},
             {"symbol": "ETHUSD", "result": "SL", "pnl": "-5.0", "risk": "5.0", "followed": "no"},
         ])
@@ -281,12 +282,12 @@ class StrategyTest(unittest.TestCase):
                 "signal_msgs": {"777": {"symbol": "BTCUSD", "date": "2026-12-28", "sent": "2026-12-28T10:00:00+07:00", "followed": None}},
             }
             fake.asset_state = lambda sym: fake.state["assets"][sym]
-            fake.update_followed_csv = lambda s, d, f: bot.Bot.update_followed_csv(fake, s, d, f)
-            payload = MagicMock(user_id=111, channel_id=123, message_id=777, emoji=bot.EMOJI_FOLLOW)
-            with patch.object(bot, "CSV_FILE", csv_p), patch.object(bot, "STATE", state_p):
-                bot.Bot.write_row(fake, {"date": "2026-12-28", "symbol": "BTCUSD", "result": "OPEN"})
-                asyncio.run(bot.Bot.on_raw_reaction_add(fake, payload))
-                rows = bot.read_csv_rows()
+            fake.update_followed_csv = lambda s, d, f: bot.SignalBot.update_followed_csv(fake, s, d, f)
+            payload = MagicMock(user_id=111, channel_id=123, message_id=777, emoji=reports.EMOJI_FOLLOW)
+            with patch.object(storage, "CSV_FILE", csv_p), patch.object(storage, "STATE_FILE", state_p):
+                storage.append_csv_row({"date": "2026-12-28", "symbol": "BTCUSD", "result": "OPEN"})
+                asyncio.run(bot.SignalBot.on_raw_reaction_add(fake, payload))
+                rows = storage.read_csv_rows()
         self.assertEqual(fake.state["signal_msgs"]["777"]["followed"], "yes")
         self.assertEqual(fake.state["assets"]["BTCUSD"]["open"]["followed"], "yes")
         self.assertEqual(rows[0]["followed"], "yes")
@@ -297,15 +298,15 @@ class StrategyTest(unittest.TestCase):
         fake_resp = MagicMock()
         fake_resp.json.return_value = [[t0, "100.0", "105.0", "99.0", "104.0", "10", t0 + 3599999]]
         cfg = {"symbol": "BTCUSD", "api_symbol": "BTC/USD", "min_spread": 20.0, "lot": 0.01, "leverage": 66}
-        with patch("binance_data.requests.get", return_value=fake_resp):
+        with patch("trading_bot.providers.binance.requests.get", return_value=fake_resp):
             out = binance_data.bars(cfg, binance_data.H1, at(DAY, "08:00"), at(DAY, "12:00"))
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]["t"].hour, 8)
         self.assertEqual(out[0]["c"], 104.0)
 
         fake_bot = MagicMock(cfg={"data_source": "twelvedata"}, data=twelvedata_data)
-        self.assertIs(bot.Bot.provider(fake_bot, {"data_source": "twelvedata"}), twelvedata_data)
-        self.assertIs(bot.Bot.provider(fake_bot, {"data_source": "binance"}), binance_data)
+        self.assertIs(bot.SignalBot.provider(fake_bot, {"data_source": "twelvedata"}), twelvedata_data)
+        self.assertIs(bot.SignalBot.provider(fake_bot, {"data_source": "binance"}), binance_data)
 
     def test_bb_squeeze_and_supertrend_signals(self):
         # Tạo chuỗi nến tăng nhẹ rồi nén chặt, sau đó bùng nổ lên
@@ -328,11 +329,11 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(sig_st[:2], ("BUY", 3.5))
 
     def test_build_report_embed(self):
-        empty_embed = bot.build_report_embed([])
+        empty_embed = reports.build_report_embed([])
         self.assertEqual(empty_embed.color.value, 0x95A5A6)
         self.assertEqual(len(empty_embed.fields), 0)
 
-        embed = bot.build_report_embed([
+        embed = reports.build_report_embed([
             {"symbol": "GOLDmicro", "result": "TIME", "pnl": "-1.15", "risk": "5.75", "followed": "yes"},
         ])
         self.assertEqual(embed.color.value, 0xE74C3C)
@@ -346,13 +347,13 @@ class StrategyTest(unittest.TestCase):
         fake_bot = MagicMock(infos={"GOLDmicro": {"contract_size": 100}})
         trade = {"direction": "SELL", "entry": 100.0, "sl": 105.0, "risk": 5.0}
         tick = MagicMock(bid=97.0, ask=98.0)
-        money, r_val = bot.Bot._open_trade_pnl(fake_bot, "GOLDmicro", {"lot": 0.01}, trade, tick)
+        money, r_val = bot.SignalBot.calc_open_pnl(fake_bot, "GOLDmicro", {"lot": 0.01}, trade, tick)
         self.assertEqual(money, 2.0)
         self.assertAlmostEqual(r_val, 0.4)
 
         # Fallback từ risk khi infos chưa nạp
         fake_bot.infos = {}
-        money2, r_val2 = bot.Bot._open_trade_pnl(fake_bot, "GOLDmicro", {"lot": 0.01}, trade, tick)
+        money2, r_val2 = bot.SignalBot.calc_open_pnl(fake_bot, "GOLDmicro", {"lot": 0.01}, trade, tick)
         self.assertEqual(money2, 2.0)
         self.assertAlmostEqual(r_val2, 0.4)
 
@@ -364,7 +365,7 @@ class StrategyTest(unittest.TestCase):
             {"symbol": "ETHUSDT", "bidPrice": "2000.0", "askPrice": "2001.0"},
         ]
         cfgs = [{"api_symbol": "BTC/USD"}, {"api_symbol": "ETH/USD"}]
-        with patch("binance_data.requests.get", return_value=fake_resp) as get_mock:
+        with patch("trading_bot.providers.binance.requests.get", return_value=fake_resp) as get_mock:
             binance_data.prefetch_ticks(cfgs)
             t1 = binance_data.tick(cfgs[0])
             t2 = binance_data.tick(cfgs[1])
@@ -385,7 +386,7 @@ class StrategyTest(unittest.TestCase):
             "server_time": "EU",
             "swap_per_night": {"SELL": -0.00066},
         }
-        with patch("binance_data.requests.get", return_value=fake_resp):
+        with patch("trading_bot.providers.binance.requests.get", return_value=fake_resp):
             binance_data.prefetch_ticks([xrp_cfg])
             t = binance_data.tick(xrp_cfg)
         self.assertEqual(t.bid, 0.7608)
@@ -400,10 +401,59 @@ class StrategyTest(unittest.TestCase):
             "sent": "2026-12-28T16:00:00+07:00",
         }
         now = at(date(2026, 12, 29), "14:53")
-        money, r_val = bot.Bot._open_trade_pnl(fake_bot, "XRPUSD", xrp_cfg, trade, t, now=now)
+        money, r_val = bot.SignalBot.calc_open_pnl(fake_bot, "XRPUSD", xrp_cfg, trade, t, now=now)
         # (0.768 - 0.76524) * 80 - 0.00066 * 80 = 0.2208 - 0.0528 = 0.168 -> 0.17
         self.assertEqual(money, 0.17)
         self.assertAlmostEqual(r_val, 0.17 / 4.98, places=4)
+
+    def test_update_open_entry_updates_state_and_csv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            state_path, csv_path = tmp_path / "state.json", tmp_path / "signals.csv"
+            fake_bot = MagicMock()
+            fake_bot.cfg = {
+                "assets": {
+                    "XRPUSD": {"lot": 80, "digits": 5, "contract_size": 1},
+                }
+            }
+            fake_bot.infos = {"XRPUSD": {"contract_size": 1}}
+            fake_bot.state = {
+                "assets": {
+                    "XRPUSD": {
+                        "day": "2026-12-29",
+                        "open": {
+                            "date": "2026-12-29",
+                            "direction": "SELL",
+                            "entry": 0.768,
+                            "sl": 0.83026,
+                            "tp": 0.61235,
+                            "lot": 80,
+                            "risk": 4.98,
+                            "reward": 12.45,
+                        },
+                    }
+                }
+            }
+            fake_bot.asset_state = lambda name: bot.SignalBot.asset_state(fake_bot, name)
+            fake_bot._update_csv_rows = lambda pred, upd: bot.SignalBot._update_csv_rows(fake_bot, pred, upd)
+
+            with patch.object(storage, "STATE_FILE", state_path), patch.object(storage, "CSV_FILE", csv_path):
+                storage.append_csv_row({
+                    "date": "2026-12-29", "time": "10:00:00", "symbol": "XRPUSD",
+                    "direction": "SELL", "entry": 0.768, "sl": 0.83026, "tp": 0.61235,
+                    "lot": 80, "risk": 4.98, "reward": 12.45, "result": "OPEN",
+                })
+                ok, _ = bot.SignalBot.update_open_entry(fake_bot, "xrpusd", 0.765)
+                self.assertTrue(ok)
+                self.assertEqual(fake_bot.state["assets"]["XRPUSD"]["open"]["entry"], 0.765)
+                self.assertEqual(fake_bot.state["assets"]["XRPUSD"]["open"]["risk"], 5.22)
+                rows = storage.read_csv_rows()
+                self.assertEqual(float(rows[0]["entry"]), 0.765)
+                self.assertEqual(float(rows[0]["risk"]), 5.22)
+
+                # Giá mới vượt SL phải bị từ chối
+                ok_bad, _ = bot.SignalBot.update_open_entry(fake_bot, "XRPUSD", 0.85)
+                self.assertFalse(ok_bad)
 
 
 if __name__ == "__main__":

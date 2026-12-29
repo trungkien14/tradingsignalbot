@@ -49,7 +49,7 @@ Nguồn giá chọn bằng `data_source`: `twelvedata` (mặc định cho vàng,
 7. **Backtest**: `.venv\Scripts\python backtest.py` (hoặc thêm `--mt5` / `--twelvedata` / `--binance` để ép dùng một nguồn cho tất cả mã)
 8. **Chạy bot**: `.venv\Scripts\python bot.py` (dừng bằng Ctrl+C).
    Máy phải bật, không Sleep; dùng `mt5` thì MT5 phải mở.
-   Lệnh Discord: `/status` (Embed phân nhóm trạng thái, kèm lãi/lỗ lý thuyết tạm tính `$`/`R` cho lệnh đang mở và lượt API), `/report` (Embed tỉ lệ thắng, lãi ròng `$`, tổng R, Profit Factor, Max DD và mục `ĐÃ THEO`), `/news`, `/export`. React `✅`/`❌` dưới tin nhắn tín hiệu để báo cho bot biết có theo lệnh hay không. Bot tự gửi tổng kết tuần vào tối Chủ Nhật và cảnh báo khi Twelve Data gần hết quota ngày hoặc lịch tin lỗi 3 lần liên tiếp.
+   Lệnh Discord: `/status` (Embed phân nhóm trạng thái, kèm lãi/lỗ tạm tính `$`/`R` đã tính `min_spread` + `swap_per_night` và lượt API), `/entry` (cập nhật giá vào thực tế cho lệnh đang mở, tự tính lại rủi ro/lãi kỳ vọng), `/report` (Embed tỉ lệ thắng, lãi ròng `$`, tổng R, Profit Factor, Max DD và mục `ĐÃ THEO`), `/news`, `/export`. React `✅`/`❌` dưới tin nhắn tín hiệu để báo cho bot biết có theo lệnh hay không. Bot tự gửi tổng kết tuần vào tối Chủ Nhật và cảnh báo khi Twelve Data gần hết quota ngày hoặc lịch tin lỗi 3 lần liên tiếp.
 
 ## config.json (giờ Việt Nam)
 

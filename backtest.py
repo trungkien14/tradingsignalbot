@@ -8,10 +8,21 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
-from bot import get_provider
-from strategy import (HOUR, ROOT, VN, asset_cfg, check_signal_at, compute_indicators,
-                      exit_time, find_breakout, get_range, load_config, make_rr_trade,
-                      make_trade, news_day, news_time, pnl, server_date, simulate, trend_ok)
+from trading_bot.config import HOUR, ROOT, VN, asset_cfg, exit_time, load_config, server_date
+from trading_bot.providers import get_provider
+from trading_bot.strategy import (
+    check_signal_at,
+    compute_indicators,
+    find_breakout,
+    get_range,
+    make_rr_trade,
+    make_trade,
+    news_day,
+    news_time,
+    pnl,
+    simulate,
+    trend_ok,
+)
 
 
 def apply_costs(trade, cfg, ounces):

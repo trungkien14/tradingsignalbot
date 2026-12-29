@@ -2,7 +2,7 @@
 from datetime import datetime
 import requests
 
-from strategy import VN
+from trading_bot.config import VN
 
 FF_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 

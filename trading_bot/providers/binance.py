@@ -1,4 +1,4 @@
-"""Lớp đọc giá Crypto từ Binance Public Market Data API (miễn phí, không cần API key)."""
+"""Nguồn dữ liệu Crypto từ Binance Public Market Data API (miễn phí, không cần API key)."""
 import json
 import time
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from strategy import HOUR, VN
+from trading_bot.config import HOUR, VN
 
 BASE_URL = "https://data-api.binance.vision/api/v3"
 H1, H4, M1 = "1h", "4h", "1m"
@@ -35,9 +35,7 @@ def _symbol(cfg):
     if cfg.get("binance_symbol"):
         return cfg["binance_symbol"]
     sym = cfg.get("api_symbol", cfg.get("symbol", "BTC/USD"))
-    if sym.endswith("/USD"):
-        return sym[:-4] + "USDT"
-    return sym.replace("/", "")
+    return (sym[:-4] + "USDT") if sym.endswith("/USD") else sym.replace("/", "")
 
 
 def _get(endpoint, params=None):
@@ -52,10 +50,19 @@ def _get(endpoint, params=None):
     return resp.json()
 
 
+def _make_tick(bid, ask, cfg, ts):
+    """Áp dụng tối thiểu min_spread của sàn CFD vào giá ask (vì spread Binance gần như bằng 0)."""
+    min_spread = float(cfg.get("min_spread", 0) or 0)
+    eff_ask = max(ask, bid + min_spread)
+    digits = cfg.get("digits")
+    if digits is not None:
+        eff_ask = round(eff_ask, int(digits))
+    return Tick(bid=bid, ask=eff_ask, time=ts)
+
+
 def connected():
     try:
-        resp = _http_get(f"{BASE_URL}/ping", timeout=_TIMEOUT)
-        return resp.status_code == 200
+        return _http_get(f"{BASE_URL}/ping", timeout=_TIMEOUT).status_code == 200
     except Exception:
         return False
 
@@ -65,20 +72,18 @@ def verify(cfg):
     errors = []
     symbol = _symbol(cfg)
     try:
-        t = tick(cfg, force=True)
-        if t is None:
+        if tick(cfg, force=True) is None:
             errors.append(f"Không đọc được giá {symbol} từ Binance")
     except Exception as exc:
         errors.append(str(exc))
     contract = cfg.get("contract_size", 1)
-    leverage = cfg.get("leverage", 66)
     info = {
         "contract_size": float(contract),
         "volume_min": cfg["lot"],
         "volume_step": 0.01,
         "spread": cfg["min_spread"],
         "currency": "USD",
-        "leverage": leverage,
+        "leverage": cfg.get("leverage", 66),
     }
     if contract != 1:
         errors.append(f"Contract size = {contract}, bot yêu cầu 1")
@@ -131,16 +136,6 @@ def closed_bars(cfg, timeframe, start, now):
 
 def closed_h1(cfg, start, now):
     return closed_bars(cfg, H1, start, now)
-
-
-def _make_tick(bid, ask, cfg, ts):
-    """Áp dụng tối thiểu min_spread của sàn CFD vào giá ask (vì spread Binance gần như bằng 0)."""
-    min_spread = float(cfg.get("min_spread", 0) or 0)
-    eff_ask = max(ask, bid + min_spread)
-    digits = cfg.get("digits")
-    if digits is not None:
-        eff_ask = round(eff_ask, int(digits))
-    return Tick(bid=bid, ask=eff_ask, time=ts)
 
 
 def tick(cfg, force=False):

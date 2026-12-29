@@ -1,4 +1,4 @@
-"""Lớp đọc giá vàng từ Twelve Data API (chạy được 24/7 trên Linux/Windows, không cần MT5)."""
+"""Nguồn dữ liệu từ Twelve Data API (chạy được 24/7 trên Linux/Windows, không cần MT5)."""
 import os
 import time
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from strategy import HOUR, VN
+from trading_bot.config import HOUR, VN
 
 BASE_URL = "https://api.twelvedata.com"
 H1, M1 = "1h", "1min"
@@ -49,8 +49,12 @@ def _get(endpoint, params):
     # key đi qua header, không nằm trong URL: lỗi HTTP và log không làm lộ key
     retries = 3 if wait_on_limit else 0
     while True:
-        resp = _http_get(f"{BASE_URL}/{endpoint}", params=params,
-                         headers={"Authorization": f"apikey {key}"}, timeout=_TIMEOUT)
+        resp = _http_get(
+            f"{BASE_URL}/{endpoint}",
+            params=params,
+            headers={"Authorization": f"apikey {key}"},
+            timeout=_TIMEOUT,
+        )
         today = datetime.now(VN).date().isoformat()
         if _daily_calls["date"] != today:
             _daily_calls.update(date=today, count=0)
@@ -76,25 +80,23 @@ def connected():
 
 def verify(cfg):
     """Kiểm tra API key và symbol từ Twelve Data, dùng thông số tài khoản trong config.json."""
-    errors = []
     if not _api_key():
         return None, ["Thiếu TWELVEDATA_API_KEY trong file .env"]
+    errors = []
     symbol = cfg.get("api_symbol", "XAU/USD")
     try:
-        t = tick(cfg, force=True)
-        if t is None:
+        if tick(cfg, force=True) is None:
             errors.append(f"Không đọc được giá {symbol} từ Twelve Data")
     except Exception as exc:
         errors.append(str(exc))
     contract = cfg.get("contract_size", 1)
-    leverage = cfg.get("leverage", 66)
     info = {
         "contract_size": float(contract),
         "volume_min": cfg["lot"],
         "volume_step": 0.01,
         "spread": cfg["min_spread"],
         "currency": "USD",
-        "leverage": leverage,
+        "leverage": cfg.get("leverage", 66),
     }
     if contract != 1:
         errors.append(f"Contract size = {contract}, bot yêu cầu 1 oz")
@@ -177,5 +179,4 @@ def tick_age(cfg):
 
 def margin(cfg, direction, price):
     ounces = cfg["lot"] * cfg.get("contract_size", 1)
-    leverage = cfg.get("leverage", 66)
-    return round((price * ounces) / leverage, 2)
+    return round(price * ounces / cfg.get("leverage", 66), 2)
