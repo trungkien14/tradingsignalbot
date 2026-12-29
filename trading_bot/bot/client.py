@@ -68,6 +68,7 @@ class SignalBot(discord.Client):
         self.news_retry_at = None
         self.news_failures = 0
         self.api_warned_day = None
+        self._commands_synced = False
         default_poll = 300 if cfg.get("data_source", "mt5") == "twelvedata" else 15
         self.loop_step.change_interval(seconds=cfg.get("poll_seconds", default_poll))
         register_commands(self, run_io)
@@ -146,7 +147,6 @@ class SignalBot(discord.Client):
         return {**acfg, "news": list(dict.fromkeys(acfg.get("news", []) + extra))}
 
     async def setup_hook(self):
-        await self.tree.sync()
         self.loop_step.start()
 
     async def say(self, text=None, file_path=None, embed=None):
@@ -253,7 +253,23 @@ class SignalBot(discord.Client):
             if self.news_failures >= 3:
                 await self.alert("NEWS", f"Không tải được lịch tin USD ({self.news_failures} lần liên tiếp). Thử lại sau 30 phút.")
 
+    async def _sync_guild_commands(self):
+        if self._commands_synced:
+            return
+        try:
+            channel = self.get_channel(self.channel_id) or await self.fetch_channel(self.channel_id)
+            guild = getattr(channel, "guild", None)
+            if guild is not None:
+                self.tree.copy_global_to(guild=guild)
+                await self.tree.sync(guild=guild)
+                self.tree.clear_commands(guild=None)
+            await self.tree.sync()
+            self._commands_synced = True
+        except Exception:
+            log.warning("Không đồng bộ được slash command", exc_info=True)
+
     async def on_ready(self):
+        await self._sync_guild_commands()
         await self.restore()
         await self.recover_today_state()
         await self.refresh_news(datetime.now(VN))
