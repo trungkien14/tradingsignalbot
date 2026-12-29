@@ -51,13 +51,17 @@ def _get(endpoint, params=None):
 
 
 def _make_tick(bid, ask, cfg, ts):
-    """Áp dụng tối thiểu min_spread của sàn CFD vào giá ask (vì spread Binance gần như bằng 0)."""
+    """Mô phỏng Bid/Ask sàn CFD đối xứng quanh giá giữa của Binance: Mid ± min_spread/2."""
     min_spread = float(cfg.get("min_spread", 0) or 0)
-    eff_ask = max(ask, bid + min_spread)
+    if min_spread > 0 and (ask - bid) < min_spread:
+        mid = (bid + ask) / 2.0
+        half = min_spread / 2.0
+        bid, ask = mid - half, mid + half
     digits = cfg.get("digits")
     if digits is not None:
-        eff_ask = round(eff_ask, int(digits))
-    return Tick(bid=bid, ask=eff_ask, time=ts)
+        d = int(digits)
+        bid, ask = round(bid, d), round(ask, d)
+    return Tick(bid=bid, ask=ask, time=ts)
 
 
 def connected():

@@ -389,8 +389,9 @@ class StrategyTest(unittest.TestCase):
         with patch("trading_bot.providers.binance.requests.get", return_value=fake_resp):
             binance_data.prefetch_ticks([xrp_cfg])
             t = binance_data.tick(xrp_cfg)
-        self.assertEqual(t.bid, 0.7608)
-        self.assertEqual(t.ask, 0.76524)
+        # mid = 0.76085, half = 0.00222 -> bid = 0.75863, ask = 0.76307
+        self.assertEqual(t.bid, 0.75863)
+        self.assertEqual(t.ask, 0.76307)
 
         fake_bot = MagicMock(infos={"XRPUSD": {"contract_size": 1}})
         trade = {
@@ -402,9 +403,9 @@ class StrategyTest(unittest.TestCase):
         }
         now = at(date(2026, 12, 29), "14:53")
         money, r_val = bot.SignalBot.calc_open_pnl(fake_bot, "XRPUSD", xrp_cfg, trade, t, now=now)
-        # (0.768 - 0.76524) * 80 - 0.00066 * 80 = 0.2208 - 0.0528 = 0.168 -> 0.17
-        self.assertEqual(money, 0.17)
-        self.assertAlmostEqual(r_val, 0.17 / 4.98, places=4)
+        # (0.768 - 0.76307) * 80 - 0.00066 * 80 = 0.3944 - 0.0528 = 0.3416 -> 0.34
+        self.assertEqual(money, 0.34)
+        self.assertAlmostEqual(r_val, 0.34 / 4.98, places=4)
 
     def test_update_open_entry_updates_state_and_csv(self):
         with tempfile.TemporaryDirectory() as tmp:
