@@ -1,4 +1,5 @@
 """Lớp đọc giá Crypto từ Binance Public Market Data API (miễn phí, không cần API key)."""
+import json
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -136,6 +137,25 @@ def tick(cfg, force=False):
     t = Tick(bid=bid, ask=ask, time=int(time.time()))
     _tick_cache[symbol] = (t, time.time())
     return t
+
+
+def prefetch_ticks(cfgs):
+    """Nạp cache giá hàng loạt cho nhiều mã Binance chỉ bằng 1 HTTP request."""
+    symbols = list(dict.fromkeys(_symbol(c) for c in cfgs))
+    if not symbols:
+        return
+    now = time.time()
+    if all((c := _tick_cache.get(s)) is not None and (now - c[1]) < 30 for s in symbols):
+        return
+    try:
+        rows = _get("ticker/bookTicker", {"symbols": json.dumps(symbols, separators=(",", ":"))})
+        ts = int(time.time())
+        for row in rows:
+            bid, ask = float(row["bidPrice"]), float(row["askPrice"])
+            if bid > 0 and ask > 0:
+                _tick_cache[row["symbol"]] = (Tick(bid=bid, ask=ask, time=ts), time.time())
+    except Exception:
+        pass
 
 
 def tick_age(cfg):

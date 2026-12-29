@@ -356,6 +356,21 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(money2, 2.0)
         self.assertAlmostEqual(r_val2, 0.4)
 
+    def test_binance_prefetch_ticks_single_request(self):
+        binance_data._tick_cache.clear()
+        fake_resp = MagicMock()
+        fake_resp.json.return_value = [
+            {"symbol": "BTCUSDT", "bidPrice": "50000.0", "askPrice": "50010.0"},
+            {"symbol": "ETHUSDT", "bidPrice": "2000.0", "askPrice": "2001.0"},
+        ]
+        cfgs = [{"api_symbol": "BTC/USD"}, {"api_symbol": "ETH/USD"}]
+        with patch("binance_data.requests.get", return_value=fake_resp) as get_mock:
+            binance_data.prefetch_ticks(cfgs)
+            t1 = binance_data.tick(cfgs[0])
+            t2 = binance_data.tick(cfgs[1])
+        self.assertEqual(get_mock.call_count, 1)
+        self.assertEqual((t1.bid, t2.bid), (50000.0, 2000.0))
+
 
 if __name__ == "__main__":
     unittest.main()

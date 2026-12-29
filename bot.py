@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
@@ -189,18 +190,32 @@ class Bot(discord.Client):
             await interaction.response.defer()  # Discord chỉ chờ 3 giây, lấy giá có thể lâu hơn
             now = datetime.now(VN)
             today = now.date().isoformat()
+            enabled_assets = [
+                (name, asset_cfg(self.cfg, name))
+                for name in self.cfg["assets"]
+                if self.cfg["assets"][name].get("enabled", True)
+            ]
+            # Nạp trước giá hàng loạt (vd: Binance lấy tất cả mã trong 1 HTTP request)
+            by_prov = {}
+            for _, acfg in enabled_assets:
+                prov = self.provider(acfg)
+                if hasattr(prov, "prefetch_ticks"):
+                    by_prov.setdefault(prov, []).append(acfg)
+            for prov, cfgs in by_prov.items():
+                await run_io(prov.prefetch_ticks, cfgs)
+
             opened, watching, done_today, weekend = [], [], [], []
             total_open_pnl, has_open_pnl = 0.0, False
-            for name in self.cfg["assets"]:
-                acfg = asset_cfg(self.cfg, name)
-                if not acfg.get("enabled", True):
-                    continue
+            for name, acfg in enabled_assets:
                 st = self.asset_state(name)
                 prov = self.provider(acfg)
                 t = None
                 try:
                     t = await run_io(prov.tick, acfg)
-                    age = await run_io(prov.tick_age, acfg)
+                    if acfg.get("data_source", self.cfg.get("data_source", "mt5")) == "mt5":
+                        age = await run_io(prov.tick_age, acfg)
+                    else:
+                        age = None if t is None else time.time() - t.time
                     price_txt = f"`{t.bid}`" if t else "`không có`"
                     if t and age is not None:
                         price_txt += f" *({max(0, age) / 60:.0f}p trước)*"
