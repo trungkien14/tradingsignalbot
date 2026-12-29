@@ -371,6 +371,40 @@ class StrategyTest(unittest.TestCase):
         self.assertEqual(get_mock.call_count, 1)
         self.assertEqual((t1.bid, t2.bid), (50000.0, 2000.0))
 
+    def test_binance_tick_applies_min_spread_and_open_pnl_includes_swap(self):
+        binance_data._tick_cache.clear()
+        fake_resp = MagicMock()
+        fake_resp.json.return_value = [
+            {"symbol": "XRPUSDT", "bidPrice": "0.7608", "askPrice": "0.7609"},
+        ]
+        xrp_cfg = {
+            "api_symbol": "XRP/USD",
+            "lot": 80,
+            "digits": 5,
+            "min_spread": 0.00444,
+            "server_time": "EU",
+            "swap_per_night": {"SELL": -0.00066},
+        }
+        with patch("binance_data.requests.get", return_value=fake_resp):
+            binance_data.prefetch_ticks([xrp_cfg])
+            t = binance_data.tick(xrp_cfg)
+        self.assertEqual(t.bid, 0.7608)
+        self.assertEqual(t.ask, 0.76524)
+
+        fake_bot = MagicMock(infos={"XRPUSD": {"contract_size": 1}})
+        trade = {
+            "direction": "SELL",
+            "entry": 0.768,
+            "sl": 0.83026,
+            "risk": 4.98,
+            "sent": "2026-12-28T16:00:00+07:00",
+        }
+        now = at(date(2026, 12, 29), "14:53")
+        money, r_val = bot.Bot._open_trade_pnl(fake_bot, "XRPUSD", xrp_cfg, trade, t, now=now)
+        # (0.768 - 0.76524) * 80 - 0.00066 * 80 = 0.2208 - 0.0528 = 0.168 -> 0.17
+        self.assertEqual(money, 0.17)
+        self.assertAlmostEqual(r_val, 0.17 / 4.98, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

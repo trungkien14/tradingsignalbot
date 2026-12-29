@@ -109,6 +109,25 @@ def pnl(trade, price, ounces):
     return round((price - trade["entry"]) * sign * ounces, 2)
 
 
+def server_date(t, mode="EU"):
+    """Ngày theo giờ server (ngược của to_vn): mỗi lần sang ngày là một đêm tính phí."""
+    if mode == "US":
+        return (t.astimezone(ZoneInfo("America/New_York")) + timedelta(hours=7)).date()
+    return t.astimezone(ZoneInfo("Europe/Athens")).date()
+
+
+def trade_swap(trade, cfg, exit_dt, ounces):
+    """Phí qua đêm (âm = mất tiền) dựa trên số đêm theo giờ server."""
+    entry_raw = trade.get("entry_time") or trade.get("sent")
+    if not entry_raw or exit_dt is None:
+        return 0.0
+    entry_dt = datetime.fromisoformat(entry_raw) if isinstance(entry_raw, str) else entry_raw
+    mode = cfg.get("server_time", "EU")
+    nights = max(0, (server_date(exit_dt, mode) - server_date(entry_dt, mode)).days)
+    rate = cfg.get("swap_per_night", {}).get(trade["direction"], 0)
+    return round(nights * rate * ounces, 2)
+
+
 def ema_series(values, period):
     if len(values) < period:
         return [None] * len(values)

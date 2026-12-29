@@ -133,6 +133,16 @@ def closed_h1(cfg, start, now):
     return closed_bars(cfg, H1, start, now)
 
 
+def _make_tick(bid, ask, cfg, ts):
+    """Áp dụng tối thiểu min_spread của sàn CFD vào giá ask (vì spread Binance gần như bằng 0)."""
+    min_spread = float(cfg.get("min_spread", 0) or 0)
+    eff_ask = max(ask, bid + min_spread)
+    digits = cfg.get("digits")
+    if digits is not None:
+        eff_ask = round(eff_ask, int(digits))
+    return Tick(bid=bid, ask=eff_ask, time=ts)
+
+
 def tick(cfg, force=False):
     symbol = _symbol(cfg)
     cached = _tick_cache.get(symbol)
@@ -142,14 +152,15 @@ def tick(cfg, force=False):
     bid, ask = float(data["bidPrice"]), float(data["askPrice"])
     if bid <= 0 or ask <= 0:
         return None
-    t = Tick(bid=bid, ask=ask, time=int(time.time()))
+    t = _make_tick(bid, ask, cfg, int(time.time()))
     _tick_cache[symbol] = (t, time.time())
     return t
 
 
 def prefetch_ticks(cfgs):
     """Nạp cache giá hàng loạt cho nhiều mã Binance chỉ bằng 1 HTTP request."""
-    symbols = list(dict.fromkeys(_symbol(c) for c in cfgs))
+    cfg_by_sym = {_symbol(c): c for c in cfgs}
+    symbols = list(cfg_by_sym)
     if not symbols:
         return
     now = time.time()
@@ -161,7 +172,8 @@ def prefetch_ticks(cfgs):
         for row in rows:
             bid, ask = float(row["bidPrice"]), float(row["askPrice"])
             if bid > 0 and ask > 0:
-                _tick_cache[row["symbol"]] = (Tick(bid=bid, ask=ask, time=ts), time.time())
+                cfg = cfg_by_sym.get(row["symbol"], {})
+                _tick_cache[row["symbol"]] = (_make_tick(bid, ask, cfg, ts), time.time())
     except Exception:
         pass
 

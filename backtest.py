@@ -11,14 +11,7 @@ from dotenv import load_dotenv
 from bot import get_provider
 from strategy import (HOUR, ROOT, VN, asset_cfg, check_signal_at, compute_indicators,
                       exit_time, find_breakout, get_range, load_config, make_rr_trade,
-                      make_trade, news_day, news_time, pnl, simulate, trend_ok)
-
-
-def server_date(t, mode):
-    """Ngày theo giờ server (ngược của to_vn): mỗi lần sang ngày là một đêm tính phí."""
-    if mode == "US":
-        return (t.astimezone(ZoneInfo("America/New_York")) + timedelta(hours=7)).date()
-    return t.astimezone(ZoneInfo("Europe/Athens")).date()
+                      make_trade, news_day, news_time, pnl, server_date, simulate, trend_ok)
 
 
 def apply_costs(trade, cfg, ounces):

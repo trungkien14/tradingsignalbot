@@ -23,7 +23,7 @@ import news_feed
 from strategy import (HOUR, ROOT, VN, asset_cfg, at, check_signal_at, compute_indicators,
                       exit_time, find_breakout, get_range, load_config, make_rr_trade,
                       make_trade, news_day, news_time, pnl, pre_alert_reason, simulate,
-                      trade_exit_time, trend_ok, valid_entry_limit)
+                      trade_exit_time, trade_swap, trend_ok, valid_entry_limit)
 
 STATE, CSV_FILE = ROOT / "state.json", ROOT / "signals.csv"
 EMOJI_FOLLOW, EMOJI_SKIP = "✅", "❌"
@@ -217,7 +217,7 @@ class Bot(discord.Client):
                 if st.get("open"):
                     o = st["open"]
                     dir_txt = "▲ BUY" if o["direction"] == "BUY" else "▼ SELL"
-                    money, r_val = self._open_trade_pnl(name, acfg, o, t)
+                    money, r_val = self._open_trade_pnl(name, acfg, o, t, now=now)
                     pnl_txt = ""
                     if money is not None:
                         total_open_pnl += money
@@ -305,7 +305,7 @@ class Bot(discord.Client):
         for prov, cfgs in by_prov.items():
             await run_io(prov.prefetch_ticks, cfgs)
 
-    def _open_trade_pnl(self, name, acfg, trade, tick):
+    def _open_trade_pnl(self, name, acfg, trade, tick, now=None):
         if tick is None:
             return None, None
         exit_p = tick.bid if trade["direction"] == "BUY" else getattr(tick, "ask", tick.bid)
@@ -316,7 +316,8 @@ class Bot(discord.Client):
             if not trade.get("risk") or sl_dist <= 0:
                 return None, None
             ounces = float(trade["risk"]) / sl_dist
-        money = pnl(trade, exit_p, ounces)
+        swap = trade_swap(trade, acfg, now or datetime.now(VN), ounces)
+        money = round(pnl(trade, exit_p, ounces) + swap, 2)
         risk = float(trade.get("risk") or 0)
         return money, (money / risk if risk > 0 else None)
 
@@ -763,7 +764,8 @@ class Bot(discord.Client):
         if result is None or (result[0] == "TIME" and now < end):
             return  # chưa có nến M1 hoặc lệnh còn đang chạy
         kind, price, when = result
-        money = pnl(trade, price, acfg["lot"] * self.infos[name]["contract_size"])
+        ounces = acfg["lot"] * self.infos[name]["contract_size"]
+        money = round(pnl(trade, price, ounces) + trade_swap(trade, acfg, when, ounces), 2)
         row = {**trade, "result": kind, "exit_price": round(price, acfg.get("digits", 2)),
                "exit_time": f"{when:%Y-%m-%d %H:%M}", "pnl": money}
         if self.write_row(row):
