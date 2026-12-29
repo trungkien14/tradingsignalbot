@@ -131,7 +131,7 @@ def summarize_rows(rows):
     return "\n".join(_format_stats(label, items) for label, items in groups)
 
 
-def build_report_embed(rows, title="📒 Tổng kết tín hiệu"):
+def build_report_embed(rows, title="Tổng kết tín hiệu"):
     closed, groups = _group_closed_rows(rows)
     if not closed:
         return discord.Embed(
@@ -144,14 +144,14 @@ def build_report_embed(rows, title="📒 Tổng kết tín hiệu"):
     embed = discord.Embed(title=title, color=color)
     for label, items in groups:
         s = _calc_stats(items)
-        icon = "🟢" if s["net_pnl"] > 0 else ("🔴" if s["net_pnl"] < 0 else "⚪")
+        display_label = "ĐÃ THEO" if label.startswith("ĐÃ THEO") else label
         r_txt = f" (`{s['r_sum']:+.1f}R`)" if s["has_r"] else ""
         res_txt = " · ".join(f"{k}: **{v}**" for k, v in s["counts_ordered"])
         embed.add_field(
-            name=f"{icon} {label}  ({s['count']} lệnh)",
+            name=f"▸ {display_label} ({s['count']} lệnh)",
             value=(
-                f"Thắng: **{s['win_rate']:.1f}%**  |  {res_txt}\n"
-                f"Lãi ròng: `{s['net_pnl']:+.2f} $`{r_txt}  |  PF: `{s['pf']}`  |  Max DD: `{s['max_dd']:.2f} $`"
+                f"Thắng: **{s['win_rate']:.1f}%** · {res_txt}\n"
+                f"Lãi ròng: `{s['net_pnl']:+.2f} $`{r_txt} · PF: `{s['pf']}` · Max DD: `{s['max_dd']:.2f} $`"
             ),
             inline=False,
         )
@@ -205,20 +205,19 @@ class Bot(discord.Client):
                     if t and age is not None:
                         price_txt += f" *({max(0, age) / 60:.0f}p trước)*"
                 except Exception:
-                    price_txt = "`⚠️ lỗi giá`"
+                    price_txt = "`lỗi giá`"
                 if st.get("open"):
                     o = st["open"]
-                    dir_icon = "🟢 BUY" if o["direction"] == "BUY" else "🔴 SELL"
+                    dir_txt = "▲ BUY" if o["direction"] == "BUY" else "▼ SELL"
                     money, r_val = self._open_trade_pnl(name, acfg, o, t)
                     pnl_txt = ""
                     if money is not None:
                         total_open_pnl += money
                         has_open_pnl = True
-                        p_icon = "📈" if money >= 0 else "📉"
                         r_part = f" (`{r_val:+.2f}R`)" if r_val is not None else ""
-                        pnl_txt = f" · {p_icon} `{money:+.2f} $`{r_part}"
+                        pnl_txt = f" · `{money:+.2f} $`{r_part}"
                     opened.append(
-                        f"{dir_icon} **{name}** — Giá: {price_txt}{pnl_txt}\n"
+                        f"**{dir_txt} {name}** · Giá: {price_txt}{pnl_txt}\n"
                         f"└ Entry `{o['entry']}` · SL `{o['sl']}` · TP `{o['tp']}`"
                     )
                 elif not acfg.get("trade_weekends", False) and now.weekday() >= 5:
@@ -229,18 +228,18 @@ class Bot(discord.Client):
                     watching.append(f"• **{name}**: {price_txt}")
 
             color = 0x2ECC71 if opened else (0x3498DB if watching else 0x95A5A6)
-            embed = discord.Embed(title="📊 Trạng thái Bot", color=color)
+            embed = discord.Embed(title="Trạng thái Bot", color=color)
             if opened:
-                open_title = f"🔥 Đang mở lệnh ({len(opened)})"
+                open_title = f"▸ Đang mở lệnh ({len(opened)})"
                 if has_open_pnl:
                     open_title += f" — Tạm tính: {total_open_pnl:+.2f} $"
                 embed.add_field(name=open_title, value="\n".join(opened), inline=False)
             if watching:
-                embed.add_field(name=f"👀 Đang canh tín hiệu ({len(watching)})", value="\n".join(watching), inline=False)
+                embed.add_field(name=f"▸ Đang canh tín hiệu ({len(watching)})", value="\n".join(watching), inline=False)
             if done_today:
-                embed.add_field(name=f"✅ Đã xử lý hôm nay ({len(done_today)})", value="\n".join(done_today), inline=False)
+                embed.add_field(name=f"▸ Đã xử lý hôm nay ({len(done_today)})", value="\n".join(done_today), inline=False)
             if weekend:
-                embed.add_field(name=f"💤 Nghỉ cuối tuần ({len(weekend)})", value=", ".join(weekend), inline=False)
+                embed.add_field(name=f"▸ Nghỉ cuối tuần ({len(weekend)})", value=", ".join(weekend), inline=False)
 
             footer_parts = [f"Cập nhật: {now:%H:%M %d/%m} VN"]
             if hasattr(self.data, "daily_api_calls"):
@@ -517,7 +516,7 @@ class Bot(discord.Client):
         rows = read_csv_rows()
         cutoff = (now.date() - timedelta(days=7)).isoformat()
         recent = [r for r in rows if r.get("date", "") >= cutoff]
-        embed = build_report_embed(recent, title=f"📆 Tổng kết tuần ({week_key})")
+        embed = build_report_embed(recent, title=f"Tổng kết tuần ({week_key})")
         await self.say(embed=embed, file_path=CSV_FILE)
         self.state["last_weekly_report"] = week_key
         save_state(self.state)
