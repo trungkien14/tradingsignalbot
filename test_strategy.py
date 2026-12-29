@@ -327,6 +327,21 @@ class StrategyTest(unittest.TestCase):
         sig_st = check_signal_at(bars, len(bars) - 1, ind, {"strategy": "supertrend", "sl_atr_mult": 3.5})
         self.assertEqual(sig_st[:2], ("BUY", 3.5))
 
+    def test_build_report_embed(self):
+        empty_embed = bot.build_report_embed([])
+        self.assertEqual(empty_embed.color.value, 0x95A5A6)
+        self.assertEqual(len(empty_embed.fields), 0)
+
+        embed = bot.build_report_embed([
+            {"symbol": "GOLDmicro", "result": "TIME", "pnl": "-1.15", "risk": "5.75", "followed": "yes"},
+        ])
+        self.assertEqual(embed.color.value, 0xE74C3C)
+        self.assertEqual(len(embed.fields), 2)
+        self.assertIn("GOLDmicro", embed.fields[0].name)
+        self.assertIn("TIME: **1**", embed.fields[0].value)
+        self.assertNotIn("{'TIME': 1}", embed.fields[0].value)
+        self.assertIn("ĐÃ THEO", embed.fields[1].name)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -71,7 +71,7 @@ def read_csv_rows():
         return list(csv.DictReader(f))
 
 
-def _format_stats(label, items):
+def _calc_stats(items):
     pnls = [float(x.get("pnl") or 0) for x in items]
     r_vals = [float(x["pnl"]) / float(x["risk"]) for x in items if float(x.get("risk") or 0) > 0]
     wins = sum(p > 0 for p in pnls)
@@ -83,26 +83,80 @@ def _format_stats(label, items):
         equity += p
         peak = max(peak, equity)
         max_dd = max(max_dd, peak - equity)
-    counts = dict(Counter(x["result"] for x in items))
-    r_txt = f" | `{sum(r_vals):+.1f}R`" if r_vals else ""
-    return (f"**{label}**: {len(items)} lệnh | thắng {wins / len(items) * 100:.1f}% | "
-            f"{counts} | lãi ròng `{sum(pnls):+.2f} $`{r_txt} | PF `{pf}` | Max DD `{max_dd:.2f} $`")
+    counts = Counter(x["result"] for x in items)
+    ordered_keys = [k for k in ("TP", "SL", "TIME") if counts.get(k)]
+    ordered_keys.extend(k for k in counts if k not in ("TP", "SL", "TIME"))
+    return {
+        "count": len(items),
+        "win_rate": wins / len(items) * 100,
+        "net_pnl": sum(pnls),
+        "has_r": bool(r_vals),
+        "r_sum": sum(r_vals),
+        "pf": pf,
+        "max_dd": max_dd,
+        "counts_ordered": [(k, counts[k]) for k in ordered_keys],
+    }
 
 
-def summarize_rows(rows):
+def _format_stats(label, items):
+    s = _calc_stats(items)
+    r_txt = f" (`{s['r_sum']:+.1f}R`)" if s["has_r"] else ""
+    res_txt = " · ".join(f"{k} `{v}`" for k, v in s["counts_ordered"])
+    return (
+        f"**{label}** — {s['count']} lệnh | Thắng `{s['win_rate']:.1f}%` ({res_txt})\n"
+        f"└ Lãi ròng `{s['net_pnl']:+.2f} $`{r_txt} · PF `{s['pf']}` · Max DD `{s['max_dd']:.2f} $`"
+    )
+
+
+def _group_closed_rows(rows):
     closed = [r for r in rows if r.get("result") in ("TP", "SL", "TIME")]
     if not closed:
-        return "Chưa có lệnh nào đã kết thúc trong signals.csv."
+        return [], []
     by_sym = {}
     for r in closed:
         by_sym.setdefault(r.get("symbol", "?"), []).append(r)
-    lines = [_format_stats(sym, items) for sym, items in by_sym.items()]
+    groups = list(by_sym.items())
     if len(by_sym) > 1:
-        lines.append(_format_stats("TỔNG GỘP", closed))
+        groups.append(("TỔNG GỘP", closed))
     followed = [r for r in closed if r.get("followed") == "yes"]
     if followed:
-        lines.append(_format_stats(f"ĐÃ THEO ({EMOJI_FOLLOW})", followed))
-    return "\n".join(lines)
+        groups.append((f"ĐÃ THEO ({EMOJI_FOLLOW})", followed))
+    return closed, groups
+
+
+def summarize_rows(rows):
+    closed, groups = _group_closed_rows(rows)
+    if not closed:
+        return "Chưa có lệnh nào đã kết thúc trong signals.csv."
+    return "\n".join(_format_stats(label, items) for label, items in groups)
+
+
+def build_report_embed(rows, title="📒 Tổng kết tín hiệu"):
+    closed, groups = _group_closed_rows(rows)
+    if not closed:
+        return discord.Embed(
+            title=title,
+            description="Chưa có lệnh nào đã kết thúc trong `signals.csv`.",
+            color=0x95A5A6,
+        )
+    total_pnl = sum(float(x.get("pnl") or 0) for x in closed)
+    color = 0x2ECC71 if total_pnl >= 0 else 0xE74C3C
+    embed = discord.Embed(title=title, color=color)
+    for label, items in groups:
+        s = _calc_stats(items)
+        icon = "🟢" if s["net_pnl"] > 0 else ("🔴" if s["net_pnl"] < 0 else "⚪")
+        r_txt = f" (`{s['r_sum']:+.1f}R`)" if s["has_r"] else ""
+        res_txt = " · ".join(f"{k}: **{v}**" for k, v in s["counts_ordered"])
+        embed.add_field(
+            name=f"{icon} {label}  ({s['count']} lệnh)",
+            value=(
+                f"Thắng: **{s['win_rate']:.1f}%**  |  {res_txt}\n"
+                f"Lãi ròng: `{s['net_pnl']:+.2f} $`{r_txt}  |  PF: `{s['pf']}`  |  Max DD: `{s['max_dd']:.2f} $`"
+            ),
+            inline=False,
+        )
+    embed.set_footer(text=f"Tổng số lệnh đã đóng: {len(closed)}")
+    return embed
 
 
 class Bot(discord.Client):
@@ -135,7 +189,7 @@ class Bot(discord.Client):
             await interaction.response.defer()  # Discord chỉ chờ 3 giây, lấy giá có thể lâu hơn
             now = datetime.now(VN)
             today = now.date().isoformat()
-            lines = [f"📊 **Trạng thái bot ({now:%H:%M %d/%m} VN)**"]
+            opened, watching, done_today, weekend = [], [], [], []
             for name in self.cfg["assets"]:
                 acfg = asset_cfg(self.cfg, name)
                 if not acfg.get("enabled", True):
@@ -146,27 +200,45 @@ class Bot(discord.Client):
                     age = await run_io(self.data.tick_age, acfg)
                     price_txt = f"`{t.bid}`" if t else "`không có`"
                     if t and age is not None:
-                        price_txt += f", giá {max(0, age) / 60:.0f} phút trước"
+                        price_txt += f" *({max(0, age) / 60:.0f}p trước)*"
                 except Exception:
-                    price_txt = "`lỗi`"
+                    price_txt = "`⚠️ lỗi giá`"
                 if st.get("open"):
                     o = st["open"]
-                    state_txt = f"đang mở **{o['direction']}** @ {o['entry']} (SL {o['sl']} / TP {o['tp']})"
+                    dir_icon = "🟢 BUY" if o["direction"] == "BUY" else "🔴 SELL"
+                    opened.append(
+                        f"{dir_icon} **{name}** — Giá: {price_txt}\n"
+                        f"└ Entry `{o['entry']}` · SL `{o['sl']}` · TP `{o['tp']}`"
+                    )
                 elif not acfg.get("trade_weekends", False) and now.weekday() >= 5:
-                    state_txt = "nghỉ cuối tuần"
+                    weekend.append(f"**{name}**")
                 elif st.get("day") == today:
-                    state_txt = "đã xử lý hôm nay"
+                    done_today.append(f"• **{name}**: {price_txt}")
                 else:
-                    state_txt = "đang canh tín hiệu"
-                lines.append(f"• **{name}** ({price_txt}): {state_txt}")
+                    watching.append(f"• **{name}**: {price_txt}")
+
+            color = 0x2ECC71 if opened else (0x3498DB if watching else 0x95A5A6)
+            embed = discord.Embed(title="📊 Trạng thái Bot", color=color)
+            if opened:
+                embed.add_field(name=f"🔥 Đang mở lệnh ({len(opened)})", value="\n".join(opened), inline=False)
+            if watching:
+                embed.add_field(name=f"👀 Đang canh tín hiệu ({len(watching)})", value="\n".join(watching), inline=False)
+            if done_today:
+                embed.add_field(name=f"✅ Đã xử lý hôm nay ({len(done_today)})", value="\n".join(done_today), inline=False)
+            if weekend:
+                embed.add_field(name=f"💤 Nghỉ cuối tuần ({len(weekend)})", value=", ".join(weekend), inline=False)
+
+            footer_parts = [f"Cập nhật: {now:%H:%M %d/%m} VN"]
             if hasattr(self.data, "daily_api_calls"):
-                lines.append(f"• Twelve Data hôm nay: `{self.data.daily_api_calls()} / 800` lượt")
-            await interaction.followup.send("\n".join(lines))
+                calls = self.data.daily_api_calls()
+                footer_parts.append(f"Twelve Data: {calls}/800 lượt ({calls / 800 * 100:.0f}%)")
+            embed.set_footer(text="  •  ".join(footer_parts))
+            await interaction.followup.send(embed=embed)
 
         @self.tree.command(name="report", description="Tổng kết kết quả lý thuyết từ signals.csv")
         async def cmd_report(interaction: discord.Interaction):
             await interaction.response.send_message(
-                "📒 **Tổng kết tín hiệu:**\n" + summarize_rows(read_csv_rows()), ephemeral=True)
+                embed=build_report_embed(read_csv_rows()), ephemeral=True)
 
         @self.tree.command(name="news", description="Xem lịch tin mạnh USD sắp tới")
         async def cmd_news(interaction: discord.Interaction):
@@ -216,11 +288,15 @@ class Bot(discord.Client):
         await self.tree.sync()
         self.loop_step.start()
 
-    async def say(self, text, file_path=None):
+    async def say(self, text=None, file_path=None, embed=None):
         channel = self.get_channel(self.channel_id) or await self.fetch_channel(self.channel_id)
-        kw = {"file": discord.File(file_path)} if file_path and file_path.exists() else {}
+        kw = {}
+        if file_path and file_path.exists():
+            kw["file"] = discord.File(file_path)
+        if embed is not None:
+            kw["embed"] = embed
         msg = await channel.send(text, **kw)
-        log.info(text)
+        log.info(text or (embed.title if embed else ""))
         return msg
 
     @tasks.loop(seconds=300)
@@ -412,8 +488,8 @@ class Bot(discord.Client):
         rows = read_csv_rows()
         cutoff = (now.date() - timedelta(days=7)).isoformat()
         recent = [r for r in rows if r.get("date", "") >= cutoff]
-        summary = summarize_rows(recent)
-        await self.say(f"📆 **Tổng kết tuần ({week_key}):**\n{summary}", file_path=CSV_FILE)
+        embed = build_report_embed(recent, title=f"📆 Tổng kết tuần ({week_key})")
+        await self.say(embed=embed, file_path=CSV_FILE)
         self.state["last_weekly_report"] = week_key
         save_state(self.state)
 

@@ -10,14 +10,6 @@
 ## 1. SỔ VIỆC (NGUỒN SỰ THẬT DUY NHẤT) — cập nhật lần cuối: 28/12
 
 ### A. Nợ KIỂM CHỨNG (làm trước khi thêm tính năng)
-- [A13] Bot trên host: kiểm `/status`, sau đó restart xem có giữ được trạng thái không, và host có tự ngủ không. | bạn báo đã chạy, chưa có kết quả kiểm | `bot.py`, host | CAO
-- [B6] Theo dõi tín hiệu trên demo (forward test) cho bộ tham số mới (`GOLDmicro` `ema50_200`, `ETHUSD` `donchian_lookback=120, min_adx=25`, `BTCUSD` `donchian_lookback=72, min_adx=0, rr=2.5, sl_atr_mult=3.5`, `SOLUSD` `donchian_lookback=168, min_adx=20, rr=2.5, sl_atr_mult=4.0`, `XRPUSD` `H4, donchian_lookback=24, min_adx=20, rr=2.5, sl_atr_mult=4.5, 144h`, `DOGEUSD` `H4, supertrend, sl_atr_mult=3.5, rr=2.5, 144h`, `DOTUSD` & `ADAUSD` `H4, bb_squeeze, sl_atr_mult=3.0, rr=2.5, 144h`) và ghi giá khớp tay để đo trượt giá thực tế (giữ lot nhỏ `0.01` BTC, `1` SOL, `80` XRP, `600` DOGE, `20` DOT, `90` ADA; `SOLUSD`, `XRPUSD`, `DOGEUSD`, `DOTUSD`, `ADAUSD` đều đã điền chi phí thật từ MT5 XM). | tránh overfit dữ liệu quá khứ & kiểm tra chi phí thực tế | `config.json`, `signals.csv` | TB
-
-- [A14] `/news` mới: chỉ tin sắp tới, chú thích m/m q/q y/y, trả lời công khai. Chạy `bot.py --check`, deploy lên host rồi gõ `/news`. | code đã sửa 26/12, chưa chạy | `bot.py` `cmd_news` | TB
-
-- [A15] Bỏ vốn `balance` 50 $: chạy `backtest.py`. | code đã sửa 26/12, chưa chạy | `config.json`, `backtest.py`, `twelvedata_data.py` | TB
-
-- [A16] Tin tín hiệu đã bỏ Ký quỹ, Spread: chạy `bot.py --check`, deploy, xem tín hiệu kế tiếp. | chưa chạy | `bot.py` `step_asset` | TB
 
 ### B. Tính năng/cải tiến CHƯA LÀM (chỉ làm khi bạn yêu cầu, từng cái một)
 - Chưa có.
