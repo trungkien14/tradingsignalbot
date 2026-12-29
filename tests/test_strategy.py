@@ -456,6 +456,52 @@ class StrategyTest(unittest.TestCase):
                 ok_bad, _ = bot.SignalBot.update_open_entry(fake_bot, "XRPUSD", 0.85)
                 self.assertFalse(ok_bad)
 
+    def test_entry_command_supports_and_autocompletes_all_enabled_symbols(self):
+        import asyncio
+        import discord
+        from trading_bot.bot.commands import register_commands
+
+        class DummyBot:
+            def __init__(self):
+                self.cfg = {
+                    "assets": {
+                        "GOLDmicro": {"enabled": True, "lot": 0.1, "contract_size": 1},
+                        "BTCUSD": {"enabled": True, "lot": 0.01, "contract_size": 1},
+                        "ETHUSD": {"enabled": False, "lot": 0.02, "contract_size": 1},
+                        "XRPUSD": {"enabled": True, "lot": 80, "contract_size": 1},
+                    }
+                }
+                self.infos = {}
+                self.state = {
+                    "assets": {
+                        "GOLDmicro": {"day": "2026-12-29", "open": None},
+                        "BTCUSD": {
+                            "day": "2026-12-29",
+                            "open": {
+                                "date": "2026-12-29", "direction": "BUY",
+                                "entry": 90000.0, "sl": 89000.0, "tp": 92500.0, "lot": 0.01,
+                            },
+                        },
+                        "XRPUSD": {"day": "2026-12-29", "open": None},
+                    }
+                }
+                self.tree = discord.app_commands.CommandTree(discord.Client(intents=discord.Intents.none()))
+
+            def asset_state(self, name):
+                return self.state["assets"].setdefault(name, {"day": None, "open": None})
+
+        dummy = DummyBot()
+        register_commands(dummy, lambda fn, *a: fn(*a))
+        entry_cmd = dummy.tree.get_command("entry")
+        autocomplete_cb = entry_cmd._params["symbol"].autocomplete
+
+        choices = asyncio.run(autocomplete_cb(MagicMock(), ""))
+        self.assertEqual([c.value for c in choices], ["BTCUSD", "GOLDmicro", "XRPUSD"])
+        self.assertIn("đang mở BUY @ 90000.0", choices[0].name)
+
+        filtered = asyncio.run(autocomplete_cb(MagicMock(), "gold"))
+        self.assertEqual([c.value for c in filtered], ["GOLDmicro"])
+
 
 if __name__ == "__main__":
     unittest.main()

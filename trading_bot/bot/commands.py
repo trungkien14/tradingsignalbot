@@ -123,9 +123,26 @@ def register_commands(bot, run_io):
             "📎 File `signals.csv` của bạn:", file=discord.File(storage.CSV_FILE), ephemeral=True)
 
     @bot.tree.command(name="entry", description="Cập nhật giá vào lệnh thực tế cho lệnh đang mở")
-    @app_commands.describe(symbol="Tên mã (vd: XRPUSD, DOGEUSD, ADAUSD)", price="Giá vào thực tế trên sàn")
+    @app_commands.describe(symbol="Tên mã trong config (vd: GOLDmicro, BTCUSD, XRPUSD...)", price="Giá vào thực tế trên sàn")
     async def cmd_entry(interaction: discord.Interaction, symbol: str, price: float):
         ok, msg = bot.update_open_entry(symbol, price)
         await interaction.response.send_message(msg, ephemeral=not ok)
         if ok:
             await bot.backup()
+
+    @cmd_entry.autocomplete("symbol")
+    async def cmd_entry_symbol_autocomplete(interaction: discord.Interaction, current: str):
+        query = (current or "").strip().upper()
+        opened, others = [], []
+        for name, cfg in bot.cfg.get("assets", {}).items():
+            if not cfg.get("enabled", True):
+                continue
+            if query and query not in name.upper():
+                continue
+            open_trade = bot.asset_state(name).get("open")
+            if open_trade:
+                label = f"{name} (đang mở {open_trade['direction']} @ {open_trade['entry']})"
+                opened.append(app_commands.Choice(name=label[:100], value=name))
+            else:
+                others.append(app_commands.Choice(name=name, value=name))
+        return (opened + others)[:25]
