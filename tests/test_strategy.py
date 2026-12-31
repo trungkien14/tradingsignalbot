@@ -456,6 +456,108 @@ class StrategyTest(unittest.TestCase):
                 ok_bad, _ = bot.SignalBot.update_open_entry(fake_bot, "XRPUSD", 0.85)
                 self.assertFalse(ok_bad)
 
+                # Cập nhật cả lot và chỉ cập nhật lot
+                ok_lot, msg_lot = bot.SignalBot.update_open_entry(fake_bot, "XRPUSD", None, 40)
+                self.assertTrue(ok_lot)
+                self.assertIn("Lot:", msg_lot)
+                self.assertEqual(fake_bot.state["assets"]["XRPUSD"]["open"]["lot"], 40.0)
+                self.assertEqual(fake_bot.state["assets"]["XRPUSD"]["open"]["risk"], 2.61)
+                rows = storage.read_csv_rows()
+                self.assertEqual(float(rows[0]["lot"]), 40.0)
+                self.assertEqual(float(rows[0]["risk"]), 2.61)
+
+                # Lot <= 0 hoặc không nhập gì phải bị từ chối
+                ok_zero, _ = bot.SignalBot.update_open_entry(fake_bot, "XRPUSD", None, 0)
+                self.assertFalse(ok_zero)
+                ok_empty, _ = bot.SignalBot.update_open_entry(fake_bot, "XRPUSD")
+                self.assertFalse(ok_empty)
+
+    def test_status_hides_unfollowed_open_trade(self):
+        import asyncio
+        from types import SimpleNamespace
+        import discord
+        from trading_bot.bot.commands import register_commands
+
+        today = datetime.now(bot.VN).date().isoformat()
+
+        class DummyProv:
+            def tick(self, acfg):
+                return SimpleNamespace(bid=100.0, ask=101.0, time=0)
+
+            def tick_age(self, acfg):
+                return 0
+
+        class DummyBot:
+            def __init__(self):
+                self.cfg = {
+                    "data_source": "mt5",
+                    "assets": {
+                        "BTCUSD": {"enabled": True, "lot": 0.01, "contract_size": 1, "trade_weekends": True},
+                        "XRPUSD": {"enabled": True, "lot": 80, "contract_size": 1, "trade_weekends": True},
+                    },
+                }
+                self.infos = {"BTCUSD": {"contract_size": 1}, "XRPUSD": {"contract_size": 1}}
+                self.data = DummyProv()
+                self.state = {
+                    "assets": {
+                        "BTCUSD": {
+                            "day": today,
+                            "open": {
+                                "date": today, "direction": "BUY", "entry": 99.0,
+                                "sl": 95.0, "tp": 109.0, "lot": 0.01, "risk": 0.04,
+                                "followed": "no",
+                            },
+                        },
+                        "XRPUSD": {
+                            "day": today,
+                            "open": {
+                                "date": today, "direction": "BUY", "entry": 99.0,
+                                "sl": 95.0, "tp": 109.0, "lot": 80, "risk": 320.0,
+                                "followed": "yes",
+                            },
+                        },
+                    }
+                }
+                self.tree = discord.app_commands.CommandTree(discord.Client(intents=discord.Intents.none()))
+
+            def asset_state(self, name):
+                return self.state["assets"].setdefault(name, {"day": None, "open": None})
+
+            def provider(self, acfg):
+                return self.data
+
+            async def prefetch_ticks(self, assets):
+                return None
+
+            def calc_open_pnl(self, name, acfg, trade, tick, now=None):
+                return bot.SignalBot.calc_open_pnl(self, name, acfg, trade, tick, now=now)
+
+        dummy = DummyBot()
+        register_commands(dummy, lambda fn, *a: fn(*a))
+        status_cmd = dummy.tree.get_command("status")
+
+        sent = {}
+
+        class DummyInteraction:
+            class _Resp:
+                async def defer(self):
+                    return None
+
+            class _Followup:
+                async def send(self, embed=None):
+                    sent["embed"] = embed
+
+            response = _Resp()
+            followup = _Followup()
+
+        asyncio.run(status_cmd.callback(DummyInteraction()))
+        fields = {f.name: f.value for f in sent["embed"].fields}
+        open_field = next(v for k, v in fields.items() if k.startswith("▸ Đang mở lệnh"))
+        done_field = next(v for k, v in fields.items() if k.startswith("▸ Đã xử lý hôm nay"))
+        self.assertIn("XRPUSD", open_field)
+        self.assertNotIn("BTCUSD", open_field)
+        self.assertIn("BTCUSD", done_field)
+
     def test_entry_command_supports_and_autocompletes_all_enabled_symbols(self):
         import asyncio
         import discord
@@ -493,6 +595,9 @@ class StrategyTest(unittest.TestCase):
         dummy = DummyBot()
         register_commands(dummy, lambda fn, *a: fn(*a))
         entry_cmd = dummy.tree.get_command("entry")
+        self.assertIn("lot", entry_cmd._params)
+        self.assertFalse(entry_cmd._params["price"].required)
+        self.assertFalse(entry_cmd._params["lot"].required)
         autocomplete_cb = entry_cmd._params["symbol"].autocomplete
 
         choices = asyncio.run(autocomplete_cb(MagicMock(), ""))

@@ -1,6 +1,7 @@
 """Các slash command Discord: /status, /report, /news, /export, /entry."""
 import time
 from datetime import datetime
+from typing import Optional
 
 import discord
 from discord import app_commands
@@ -40,8 +41,9 @@ def register_commands(bot, run_io):
                     price_txt += f" *({max(0, age) / 60:.0f}p trước)*"
             except Exception:
                 price_txt = "`lỗi giá`"
-            if st.get("open"):
-                o = st["open"]
+            open_trade = st.get("open")
+            if open_trade and open_trade.get("followed") != "no":
+                o = open_trade
                 dir_txt = "▲ BUY" if o["direction"] == "BUY" else "▼ SELL"
                 money, r_val = bot.calc_open_pnl(name, acfg, o, t, now=now)
                 pnl_txt = ""
@@ -122,10 +124,19 @@ def register_commands(bot, run_io):
         await interaction.response.send_message(
             "📎 File `signals.csv` của bạn:", file=discord.File(storage.CSV_FILE), ephemeral=True)
 
-    @bot.tree.command(name="entry", description="Cập nhật giá vào lệnh thực tế cho lệnh đang mở")
-    @app_commands.describe(symbol="Tên mã trong config (vd: GOLDmicro, BTCUSD, XRPUSD...)", price="Giá vào thực tế trên sàn")
-    async def cmd_entry(interaction: discord.Interaction, symbol: str, price: float):
-        ok, msg = bot.update_open_entry(symbol, price)
+    @bot.tree.command(name="entry", description="Cập nhật giá vào và lot thực tế cho lệnh đang mở")
+    @app_commands.describe(
+        symbol="Tên mã trong config (vd: GOLDmicro, BTCUSD, XRPUSD...)",
+        price="Giá vào thực tế trên sàn (bỏ trống nếu giữ nguyên)",
+        lot="Số lot thực tế đã vào (bỏ trống nếu giữ nguyên)",
+    )
+    async def cmd_entry(
+        interaction: discord.Interaction,
+        symbol: str,
+        price: Optional[float] = None,
+        lot: Optional[float] = None,
+    ):
+        ok, msg = bot.update_open_entry(symbol, price, lot)
         await interaction.response.send_message(msg, ephemeral=not ok)
         if ok:
             await bot.backup()

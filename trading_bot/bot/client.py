@@ -90,7 +90,7 @@ class SignalBot(discord.Client):
             return None, None
         exit_p = tick.bid if trade["direction"] == "BUY" else getattr(tick, "ask", tick.bid)
         if name in self.infos:
-            ounces = acfg["lot"] * self.infos[name]["contract_size"]
+            ounces = float(trade.get("lot", acfg["lot"])) * self.infos[name]["contract_size"]
         else:
             sl_dist = abs(trade["entry"] - trade["sl"])
             if not trade.get("risk") or sl_dist <= 0:
@@ -101,8 +101,8 @@ class SignalBot(discord.Client):
         risk = float(trade.get("risk") or 0)
         return money, (money / risk if risk > 0 else None)
 
-    def update_open_entry(self, symbol, new_entry):
-        """Cập nhật giá vào thực tế cho lệnh đang mở và tính lại risk/reward."""
+    def update_open_entry(self, symbol, new_entry=None, new_lot=None):
+        """Cập nhật giá vào và/hoặc lot thực tế cho lệnh đang mở và tính lại risk/reward."""
         key = symbol.strip().upper()
         matched = next((k for k in self.cfg["assets"] if k.upper() == key), None)
         if matched is None:
@@ -110,30 +110,47 @@ class SignalBot(discord.Client):
         trade = self.asset_state(matched).get("open")
         if not trade:
             return False, f"Không có lệnh nào đang mở cho **{matched}**."
-        if new_entry <= 0:
-            return False, "Giá vào phải lớn hơn 0."
+        if new_entry is None and new_lot is None:
+            return False, "Cần nhập ít nhất giá vào (`price`) hoặc `lot` cần cập nhật."
         acfg = asset_cfg(self.cfg, matched)
-        digits = acfg.get("digits", 2)
-        entry = round(float(new_entry), digits)
         sl, tp = float(trade["sl"]), float(trade["tp"])
-        if trade["direction"] == "BUY" and not (sl < entry < tp):
-            return False, f"Lệnh BUY **{matched}** cần SL (`{sl}`) < Entry (`{entry}`) < TP (`{tp}`)."
-        if trade["direction"] == "SELL" and not (tp < entry < sl):
-            return False, f"Lệnh SELL **{matched}** cần TP (`{tp}`) < Entry (`{entry}`) < SL (`{sl}`)."
+        old_entry = float(trade["entry"])
+        entry = old_entry
+        if new_entry is not None:
+            if new_entry <= 0:
+                return False, "Giá vào phải lớn hơn 0."
+            digits = acfg.get("digits", 2)
+            entry = round(float(new_entry), digits)
+            if trade["direction"] == "BUY" and not (sl < entry < tp):
+                return False, f"Lệnh BUY **{matched}** cần SL (`{sl}`) < Entry (`{entry}`) < TP (`{tp}`)."
+            if trade["direction"] == "SELL" and not (tp < entry < sl):
+                return False, f"Lệnh SELL **{matched}** cần TP (`{tp}`) < Entry (`{entry}`) < SL (`{sl}`)."
 
-        old_entry = trade["entry"]
+        old_lot = float(trade.get("lot", acfg["lot"]))
+        lot = old_lot
+        if new_lot is not None:
+            if new_lot <= 0:
+                return False, "Lot phải lớn hơn 0."
+            lot = round(float(new_lot), 8)
+
         contract = self.infos[matched]["contract_size"] if matched in self.infos else acfg.get("contract_size", 1)
-        ounces = float(trade.get("lot", acfg["lot"])) * contract
+        ounces = lot * contract
         trade["entry"] = entry
+        trade["lot"] = lot
         trade["risk"] = round(abs(entry - sl) * ounces, 2)
         trade["reward"] = round(abs(tp - entry) * ounces, 2)
         storage.save_state(self.state)
         storage.update_csv_rows(
             lambda r: r.get("symbol") == matched and r.get("date") == trade.get("date") and r.get("result") == "OPEN",
-            {"entry": entry, "risk": trade["risk"], "reward": trade["reward"]},
+            {"entry": entry, "lot": lot, "risk": trade["risk"], "reward": trade["reward"]},
         )
+        changes = []
+        if new_entry is not None:
+            changes.append(f"Entry: `{old_entry}` → `{entry}`")
+        if new_lot is not None:
+            changes.append(f"Lot: `{old_lot}` → `{lot}`")
         return True, (
-            f"✅ [{matched}] Đã cập nhật Entry: `{old_entry}` → `{entry}`\n"
+            f"✅ [{matched}] Đã cập nhật " + " | ".join(changes) + "\n"
             f"Rủi ro: `{trade['risk']} $` | Lãi kỳ vọng: `{trade['reward']} $`"
         )
 
@@ -549,7 +566,7 @@ class SignalBot(discord.Client):
         if result is None or (result[0] == "TIME" and now < end):
             return
         kind, price, when = result
-        ounces = acfg["lot"] * self.infos[name]["contract_size"]
+        ounces = float(trade.get("lot", acfg["lot"])) * self.infos[name]["contract_size"]
         money = round(pnl(trade, price, ounces) + trade_swap(trade, acfg, when, ounces), 2)
         row = {
             **trade,
